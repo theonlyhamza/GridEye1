@@ -1,11 +1,12 @@
-# Build folders
-[Bb]in/
-[Oo]bj/
 
-# Visual Studio files
-*.suo
+.venv/
+__pycache__/
+*.pyc
+.env
+.vs/
+bin/
+obj/
 *.user
-*.userosscache
-
-# VS Code files
-.vscode/
+*.suo
+test-videos/*
+!test-videos/README.md

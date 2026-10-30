@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GridEye.Api/GridEye.Api.csproj" />
+    <Project Path="src/GridEye.Core/GridEye.Core.csproj" />
+  </Folder>
+</Solution>
