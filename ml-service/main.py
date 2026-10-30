@@ -9,12 +9,11 @@ import threading
 from datetime import datetime, timezone
 from ultralytics import YOLO
 
-
 # ==========================================
 # CONFIGURATION
 # ==========================================
 
-CAMERA_URL = "http://10.5.137.112:8080/video"
+CAMERA_URL = 0
 
 API_URL = "http://localhost:5000/api/camera/ingest"
 
@@ -24,7 +23,6 @@ MODEL_PATH = "yolo11n.pt"
 
 CONFIDENCE_THRESHOLD = 0.4
 
-# Send one observation approximately every second.
 SEND_INTERVAL = 1.0
 
 
@@ -32,8 +30,7 @@ SEND_INTERVAL = 1.0
 # BACKGROUND BACKEND WORKER
 # ==========================================
 
-# Keep only a small number of pending observations.
-# This prevents a slow backend from creating a large backlog.
+
 observation_queue = queue.Queue(maxsize=2)
 
 

@@ -1,0 +1,382 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>GridEye | Smart Monitoring</title>
+
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            background: #0f172a;
+            color: #f8fafc;
+            padding: 25px;
+        }
+
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+            margin-bottom: 35px;
+        }
+
+        .logo {
+            font-size: 27px;
+            font-weight: bold;
+            color: #38bdf8;
+        }
+
+        .subtitle {
+            color: #94a3b8;
+            margin-top: 7px;
+        }
+
+        .status {
+            padding: 10px 17px;
+            border-radius: 20px;
+            background: #334155;
+            font-size: 13px;
+        }
+
+        .connected {
+            color: #4ade80;
+        }
+
+        .disconnected {
+            color: #f87171;
+        }
+
+        h2 {
+            margin-bottom: 20px;
+            font-size: 20px;
+        }
+
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(
+                auto-fit, minmax(210px, 1fr)
+            );
+            gap: 20px;
+            margin-bottom: 35px;
+        }
+
+        .card {
+            background: #1e293b;
+            border: 1px solid #334155;
+            padding: 25px;
+            border-radius: 12px;
+        }
+
+        .card p {
+            color: #94a3b8;
+            font-size: 14px;
+        }
+
+        .card h3 {
+            font-size: 32px;
+            margin-top: 15px;
+            color: #38bdf8;
+        }
+
+        .panel {
+            background: #1e293b;
+            border: 1px solid #334155;
+            padding: 25px;
+            border-radius: 12px;
+            margin-bottom: 25px;
+            overflow-x: auto;
+        }
+
+        .details {
+            display: grid;
+            grid-template-columns: repeat(
+                auto-fit, minmax(180px, 1fr)
+            );
+            gap: 20px;
+        }
+
+        .detail-label {
+            color: #94a3b8;
+            font-size: 13px;
+            margin-bottom: 8px;
+        }
+
+        .detail-value {
+            font-size: 16px;
+            font-weight: bold;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            min-width: 550px;
+        }
+
+        th, td {
+            text-align: left;
+            padding: 15px;
+            border-bottom: 1px solid #334155;
+        }
+
+        th {
+            color: #38bdf8;
+            font-size: 13px;
+        }
+
+        td {
+            font-size: 14px;
+            color: #e2e8f0;
+        }
+
+        .empty {
+            color: #94a3b8;
+            text-align: center;
+            padding: 25px;
+        }
+
+        footer {
+            color: #64748b;
+            text-align: center;
+            margin-top: 30px;
+            font-size: 13px;
+        }
+
+        @media (max-width: 600px) {
+            body {
+                padding: 15px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<header>
+    <div>
+        <div class="logo">GridEye</div>
+        <p class="subtitle">
+            Smart Library Monitoring System
+        </p>
+    </div>
+
+    <div class="status disconnected" id="cameraStatus">
+        ● Waiting for camera
+    </div>
+</header>
+
+<h2>Live Monitoring Overview</h2>
+
+<section class="cards">
+
+    <div class="card">
+        <p>People Detected</p>
+        <h3 id="peopleCount">0</h3>
+    </div>
+
+    <div class="card">
+        <p>Camera ID</p>
+        <h3 id="cameraId">--</h3>
+    </div>
+
+    <div class="card">
+        <p>Frame Number</p>
+        <h3 id="frameNumber">0</h3>
+    </div>
+
+    <div class="card">
+        <p>Tracking Records</p>
+        <h3 id="trackingCount">0</h3>
+    </div>
+
+</section>
+
+<h2>Camera Information</h2>
+
+<section class="panel">
+
+    <div class="details">
+
+        <div>
+            <p class="detail-label">Connection</p>
+            <p class="detail-value" id="connection">
+                Waiting
+            </p>
+        </div>
+
+        <div>
+            <p class="detail-label">Last Observation</p>
+            <p class="detail-value" id="lastUpdated">
+                --
+            </p>
+        </div>
+
+        <div>
+            <p class="detail-label">Camera Timestamp</p>
+            <p class="detail-value" id="cameraTimestamp">
+                --
+            </p>
+        </div>
+
+    </div>
+
+</section>
+
+<h2>Person Detection Details</h2>
+
+<section class="panel">
+
+    <table>
+        <thead>
+            <tr>
+                <th>Tracking ID</th>
+                <th>Confidence</th>
+                <th>X</th>
+                <th>Y</th>
+                <th>Width</th>
+                <th>Height</th>
+            </tr>
+        </thead>
+
+        <tbody id="detectionTable">
+            <tr>
+                <td colspan="6" class="empty">
+                    Waiting for camera data...
+                </td>
+            </tr>
+        </tbody>
+
+    </table>
+
+</section>
+
+<footer>
+    GridEye Smart Monitoring System | Live Dashboard
+</footer>
+
+<script>
+
+    const API_URL = "/api/camera/latest";
+
+    async function updateDashboard() {
+
+        const status = document.getElementById("cameraStatus");
+
+        try {
+
+            const response = await fetch(API_URL);
+
+            if (!response.ok) {
+                throw new Error("Camera data unavailable");
+            }
+
+            const data = await response.json();
+
+            // Update camera status
+            status.textContent = "● Camera Connected";
+            status.className = "status connected";
+
+            document.getElementById("connection")
+                .textContent = "Connected";
+
+            // Update summary cards
+            document.getElementById("peopleCount")
+                .textContent = data.people.length;
+
+            document.getElementById("cameraId")
+                .textContent = data.cameraId;
+
+            document.getElementById("frameNumber")
+                .textContent = data.frameNumber;
+
+            document.getElementById("trackingCount")
+                .textContent = data.people.filter(
+                    p => p.trackId !== null
+                ).length;
+
+            // Update timestamps
+            document.getElementById("lastUpdated")
+                .textContent = new Date().toLocaleTimeString();
+
+            document.getElementById("cameraTimestamp")
+                .textContent = new Date(
+                    data.timestamp
+                ).toLocaleTimeString();
+
+            // Update detection table
+            const table = document.getElementById(
+                "detectionTable"
+            );
+
+            table.replaceChildren();
+
+            if (data.people.length === 0) {
+
+                const row = table.insertRow();
+                const cell = row.insertCell();
+
+                cell.colSpan = 6;
+                cell.className = "empty";
+                cell.textContent = "No people detected.";
+
+            } else {
+
+                data.people.forEach(person => {
+
+                    const row = table.insertRow();
+
+                    const box = person.boundingBox;
+
+                    const values = [
+                        person.trackId ?? "Unavailable",
+                        (person.confidence * 100).toFixed(1) + "%",
+                        box.x,
+                        box.y,
+                        box.width,
+                        box.height
+                    ];
+
+                    values.forEach(value => {
+
+                        const cell = row.insertCell();
+
+                        cell.textContent = value;
+
+                    });
+
+                });
+
+            }
+
+        } catch (error) {
+
+            status.textContent = "● Camera Disconnected";
+            status.className = "status disconnected";
+
+            document.getElementById("connection")
+                .textContent = "Disconnected";
+
+            console.error(error);
+
+        }
+
+    }
+
+    // Refresh dashboard every second
+    updateDashboard();
+
+    setInterval(updateDashboard, 1000);
+
+</script>
+
+</body>
+</html>

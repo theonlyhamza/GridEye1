@@ -1,6 +1,6 @@
-
 using Microsoft.AspNetCore.Mvc;
 using GridEye.Api.DTOs;
+using GridEye.Api.Services;
 
 namespace GridEye.Api.Controllers;
 
@@ -8,10 +8,21 @@ namespace GridEye.Api.Controllers;
 [Route("api/[controller]")]
 public class CameraController : ControllerBase
 {
+    private readonly CameraSnapshotStore _store;
+
+    public CameraController(CameraSnapshotStore store)
+    {
+        _store = store;
+    }
+
+    // =====================================
+    // POST: api/camera/ingest
+    // Receives observations from Python
+    // =====================================
+
     [HttpPost("ingest")]
     public IActionResult Ingest(CameraFrameDto request)
     {
-        // Validate camera ID
         if (string.IsNullOrWhiteSpace(request.CameraId))
         {
             return BadRequest(new
@@ -20,7 +31,6 @@ public class CameraController : ControllerBase
             });
         }
 
-        // Validate frame number
         if (request.FrameNumber < 0)
         {
             return BadRequest(new
@@ -29,7 +39,6 @@ public class CameraController : ControllerBase
             });
         }
 
-        // Require a UTC timestamp
         if (request.Timestamp.Offset != TimeSpan.Zero)
         {
             return BadRequest(new
@@ -46,7 +55,6 @@ public class CameraController : ControllerBase
             });
         }
 
-        // Validate each detected person
         foreach (var person in request.People)
         {
             if (person == null)
@@ -65,11 +73,12 @@ public class CameraController : ControllerBase
                 });
             }
 
-            if (person.Confidence < 0 || person.Confidence > 1)
+            if (person.Confidence < 0 ||
+                person.Confidence > 1)
             {
                 return BadRequest(new
                 {
-                    message = "Confidence must be between 0 and 1."
+                    message = "Invalid confidence score."
                 });
             }
 
@@ -88,12 +97,14 @@ public class CameraController : ControllerBase
             {
                 return BadRequest(new
                 {
-                    message = "Invalid bounding box coordinates."
+                    message = "Invalid bounding box."
                 });
             }
         }
 
-        // Return successful response
+        // Save latest observation
+        _store.Update(request);
+
         return Ok(new
         {
             message = "Camera frame received successfully.",
@@ -102,5 +113,26 @@ public class CameraController : ControllerBase
             peopleReceived = request.People.Count,
             receivedAt = DateTimeOffset.UtcNow
         });
+    }
+
+    // =====================================
+    // GET: api/camera/latest
+    // Dashboard retrieves latest observation
+    // =====================================
+
+    [HttpGet("latest")]
+    public IActionResult GetLatest()
+    {
+        var latestFrame = _store.GetLatest();
+
+        if (latestFrame == null)
+        {
+            return NotFound(new
+            {
+                message = "No camera data received yet."
+            });
+        }
+
+        return Ok(latestFrame);
     }
 }

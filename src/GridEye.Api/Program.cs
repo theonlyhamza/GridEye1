@@ -1,7 +1,12 @@
+using GridEye.Api.Services;
+
 var builder = WebApplication.CreateBuilder(args);
 
-// Register controller services
+// Register controllers
 builder.Services.AddControllers();
+
+// Register camera snapshot service
+builder.Services.AddSingleton<CameraSnapshotStore>();
 
 // Register OpenAPI
 builder.Services.AddOpenApi();
@@ -14,10 +19,14 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
-// HTTPS configuration
+// Serve dashboard HTML, CSS and JavaScript
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
+// HTTPS
 app.UseHttpsRedirection();
 
-// Register controller endpoints
+// Map API controllers
 app.MapControllers();
 
 app.Run();
