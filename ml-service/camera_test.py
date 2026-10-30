@@ -2,7 +2,7 @@
 import cv2
 
 # Replace this with the actual URL from your phone app.
-CAMERA_URL = "http://10.5.156.160:8080/video"
+CAMERA_URL = "http://10.5.137.112:8080/video"
 
 cap = cv2.VideoCapture(CAMERA_URL)
 

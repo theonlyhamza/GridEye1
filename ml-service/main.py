@@ -2,6 +2,9 @@
 import cv2
 import time
 import requests
+import torch
+import queue
+import threading
 
 from datetime import datetime, timezone
 from ultralytics import YOLO
@@ -11,7 +14,7 @@ from ultralytics import YOLO
 # CONFIGURATION
 # ==========================================
 
-CAMERA_URL = 0
+CAMERA_URL = "http://10.5.137.112:8080/video"
 
 API_URL = "http://localhost:5000/api/camera/ingest"
 
@@ -26,6 +29,64 @@ SEND_INTERVAL = 1.0
 
 
 # ==========================================
+# BACKGROUND BACKEND WORKER
+# ==========================================
+
+# Keep only a small number of pending observations.
+# This prevents a slow backend from creating a large backlog.
+observation_queue = queue.Queue(maxsize=2)
+
+
+def backend_worker():
+
+    while True:
+
+        payload = observation_queue.get()
+
+        try:
+
+            # None tells the worker to stop.
+            if payload is None:
+                return
+
+            response = requests.post(
+                API_URL,
+                json=payload,
+                timeout=2
+            )
+
+            response.raise_for_status()
+
+            backend_response = response.json()
+
+            print(
+                f"[BACKEND OK] "
+                f"Frame: {payload['frameNumber']} | "
+                f"People: {len(payload['people'])} | "
+                f"Response: {backend_response.get('message', 'Success')}"
+            )
+
+        except requests.RequestException as error:
+
+            print(f"[BACKEND ERROR] {error}")
+
+        except ValueError as error:
+
+            print(f"[INVALID API RESPONSE] {error}")
+
+        finally:
+            observation_queue.task_done()
+
+
+backend_thread = threading.Thread(
+    target=backend_worker,
+    daemon=True
+)
+
+backend_thread.start()
+
+
+# ==========================================
 # INITIALIZE MODEL AND CAMERA
 # ==========================================
 
@@ -33,24 +94,40 @@ print("Loading YOLO model...")
 
 model = YOLO(MODEL_PATH)
 
-print("Connecting to phone camera...")
+# Use GPU if available; otherwise use CPU.
+DEVICE = 0 if torch.cuda.is_available() else "cpu"
+
+print(f"YOLO running on: {DEVICE}")
+
+print("Connecting to camera...")
 
 cap = cv2.VideoCapture(CAMERA_URL)
 
+cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
 if not cap.isOpened():
-    raise RuntimeError("Could not connect to phone camera.")
+    raise RuntimeError("Could not connect to camera.")
 
 print("GridEye camera connected.")
 print("Starting detection and backend integration...")
 
 
 # ==========================================
-# FRAME COUNTER AND TIMING
+# FRAME COUNTER AND PERFORMANCE TIMING
 # ==========================================
 
 frame_number = 0
 
 last_send_time = 0.0
+
+# Full processing FPS measurement.
+fps_start = time.perf_counter()
+fps_frames = 0
+
+# YOLO inference timing.
+inference_total_time = 0.0
+inference_frames = 0
+
 
 # ==========================================
 # MAIN PROCESSING LOOP
@@ -60,6 +137,8 @@ try:
 
     while True:
 
+        loop_start = time.perf_counter()
+
         success, frame = cap.read()
 
         if not success:
@@ -68,30 +147,42 @@ try:
 
         frame_number += 1
 
-        # Run YOLO person detection and tracking.
+        # ======================================
+        # YOLO PERSON DETECTION AND TRACKING
+        # ======================================
+
+        inference_start = time.perf_counter()
+
         results = model.track(
             frame,
             persist=True,
             classes=[0],
             conf=CONFIDENCE_THRESHOLD,
+            imgsz=416,
+            device=DEVICE,
             verbose=False
         )
+
+        inference_time = time.perf_counter() - inference_start
+
+        inference_total_time += inference_time
+        inference_frames += 1
 
         result = results[0]
 
         people = []
 
-        # Extract detection information.
+        # ======================================
+        # EXTRACT DETECTION INFORMATION
+        # ======================================
+
         if result.boxes is not None and len(result.boxes) > 0:
 
             boxes = result.boxes
 
             coordinates = boxes.xyxy.cpu().tolist()
-
             confidences = boxes.conf.cpu().tolist()
 
-            # Tracking IDs may not be available
-            # for every detection.
             if boxes.id is not None:
                 track_ids = boxes.id.int().cpu().tolist()
             else:
@@ -107,7 +198,6 @@ try:
 
                 x1, y1, x2, y2 = coordinates_box
 
-                # Keep coordinates within the original frame.
                 x = max(0, int(x1))
                 y = max(0, int(y1))
 
@@ -117,7 +207,6 @@ try:
                 width = right - x
                 height = bottom - y
 
-                # Ignore invalid bounding boxes.
                 if width <= 0 or height <= 0:
                     continue
 
@@ -135,7 +224,7 @@ try:
                 people.append(person)
 
         # ======================================
-        # SEND DATA TO C# BACKEND
+        # SEND DATA TO BACKGROUND WORKER
         # ======================================
 
         current_time = time.monotonic()
@@ -156,30 +245,23 @@ try:
 
             try:
 
-                response = requests.post(
-                    API_URL,
-                    json=payload,
-                    timeout=2
-                )
+                # If the queue is full, discard the oldest
+                # waiting observation and keep the newest.
+                try:
+                    observation_queue.put_nowait(payload)
 
-                response.raise_for_status()
+                except queue.Full:
 
-                backend_response = response.json()
+                    try:
+                        observation_queue.get_nowait()
+                        observation_queue.task_done()
+                    except queue.Empty:
+                        pass
 
-                print(
-                    f"[BACKEND OK] "
-                    f"Frame: {frame_number} | "
-                    f"People: {len(people)} | "
-                    f"Response: {backend_response['message']}"
-                )
+                    observation_queue.put_nowait(payload)
 
-            except requests.RequestException as error:
-
-                print(f"[BACKEND ERROR] {error}")
-
-            except ValueError as error:
-
-                print(f"[INVALID API RESPONSE] {error}")
+            except queue.Full:
+                print("[BACKEND QUEUE] Could not queue observation.")
 
             last_send_time = current_time
 
@@ -214,7 +296,44 @@ try:
             display
         )
 
-        if cv2.waitKey(1) & 0xFF == ord("q"):
+        key = cv2.waitKey(1) & 0xFF
+
+        # ======================================
+        # PERFORMANCE REPORT
+        # ======================================
+
+        fps_frames += 1
+
+        elapsed = time.perf_counter() - fps_start
+
+        if elapsed >= 2:
+
+            processing_fps = fps_frames / elapsed
+
+            average_inference_time = (
+                inference_total_time / inference_frames
+                if inference_frames > 0 else 0
+            )
+
+            inference_fps = (
+                1 / average_inference_time
+                if average_inference_time > 0 else 0
+            )
+
+            print(
+                f"[PERFORMANCE] "
+                f"Processing FPS: {processing_fps:.2f} | "
+                f"YOLO Average Inference: {average_inference_time * 1000:.1f} ms | "
+                f"YOLO Inference FPS: {inference_fps:.2f}"
+            )
+
+            fps_start = time.perf_counter()
+            fps_frames = 0
+
+            inference_total_time = 0.0
+            inference_frames = 0
+
+        if key == ord("q"):
             break
 
 
@@ -223,5 +342,26 @@ finally:
     cap.release()
 
     cv2.destroyAllWindows()
+
+    # Stop the background worker.
+    # Discard a pending observation if necessary to make room.
+    try:
+
+        try:
+            observation_queue.put_nowait(None)
+
+        except queue.Full:
+            try:
+                observation_queue.get_nowait()
+                observation_queue.task_done()
+            except queue.Empty:
+                pass
+
+            observation_queue.put_nowait(None)
+
+        backend_thread.join(timeout=3)
+
+    except Exception as error:
+        print(f"[WORKER SHUTDOWN ERROR] {error}")
 
     print("GridEye detection stopped.")
