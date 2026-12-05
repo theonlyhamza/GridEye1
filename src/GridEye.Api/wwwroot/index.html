@@ -1,911 +1,212 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GridEye | Admin Dashboard</title>
-<style>
-:root {
-    color-scheme: light;
-    --bg: #f3f6fa;
-    --sidebar: #ffffff;
-    --panel: #ffffff;
-    --inset: #f1f5f9;
-    --border: #dbe3ec;
-    --accent: #2563eb;
-    --accent-soft: rgba(37, 99, 235, .10);
-    --text: #0f1b2d;
-    --muted: #5b6b7e;
-    --green: #12a566;
-    --red: #d93f4c;
-    --amber: #c98a0b;
-    --radius: 10px;
-}
-* { margin: 0; padding: 0; box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 20px; }
-body {
-    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
-    background: var(--bg);
-    color: var(--text);
-    min-height: 100vh;
-    line-height: 1.5;
-    -webkit-font-smoothing: antialiased;
-}
-button, input { font: inherit; color: inherit; }
-.hidden { display: none !important; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.num { font-variant-numeric: tabular-nums; }
-
-/* Authentication */
-.auth { min-height: 100vh; display: grid; grid-template-columns: minmax(340px, 5fr) minmax(0, 6fr); }
-.auth-aside {
-    background-color: #0f2547; color: #fff; padding: 40px 48px;
-    display: flex; flex-direction: column; justify-content: space-between;
-    background-image:
-        linear-gradient(rgba(255,255,255,.04) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255,255,255,.04) 1px, transparent 1px);
-    background-size: 44px 44px;
-}
-.auth-brand { display: flex; align-items: center; gap: 11px; font-size: 19px; font-weight: 650; }
-.auth-brand .logo { background: #fff; }
-.auth-brand .logo svg { stroke: var(--accent); }
-.auth-pitch { max-width: 440px; }
-.auth-pitch h2 { font-size: 32px; line-height: 1.2; font-weight: 650; letter-spacing: -.02em; }
-.auth-pitch p { color: #b5c4dc; margin: 14px 0 28px; font-size: 15px; }
-.auth-pitch ul { list-style: none; display: flex; flex-direction: column; gap: 14px; }
-.auth-pitch li { display: flex; gap: 12px; align-items: flex-start; font-size: 14px; color: #dbe5f3; }
-.auth-pitch li svg { width: 20px; height: 20px; flex-shrink: 0; padding: 3px; border-radius: 50%; background: rgba(255,255,255,.14); stroke: #fff; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.auth-foot { color: #8da3c4; font-size: 12px; }
-.auth-main { display: grid; place-items: center; padding: 32px 24px; background: var(--panel); }
-.auth-card { width: 100%; max-width: 400px; }
-.logo {
-    width: 40px; height: 40px; border-radius: 10px; background: var(--accent);
-    display: grid; place-items: center; flex-shrink: 0;
-}
-.logo svg { width: 22px; height: 22px; stroke: #ffffff; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.mobile-logo { display: none; margin-bottom: 20px; }
-.auth-card h1 { font-size: 26px; font-weight: 650; letter-spacing: -.02em; }
-.lead { color: var(--muted); font-size: 14px; margin: 6px 0 24px; }
-.notice { background: rgba(18,165,102,.1); color: #0b7a4b; border: 1px solid rgba(18,165,102,.25); border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 18px; }
-.field { margin-bottom: 16px; }
-.field label, .label-row label { display: block; font-size: 13px; font-weight: 600; color: #33445a; margin-bottom: 6px; }
-.label-row { display: flex; justify-content: space-between; align-items: baseline; }
-.field input[type="text"], .field input[type="email"], .field input[type="password"] {
-    width: 100%; padding: 11px 13px; background: #fff;
-    border: 1px solid #c8d3df; border-radius: 8px; transition: border-color .15s, box-shadow .15s;
-}
-.field input::placeholder { color: #8a9bb0; }
-.field input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
-.field input[aria-invalid="true"] { border-color: var(--red); }
-.input-wrap { position: relative; }
-.input-wrap input { padding-right: 62px !important; }
-.reveal { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--accent); font-size: 13px; font-weight: 600; padding: 6px 8px; cursor: pointer; border-radius: 6px; }
-.reveal:hover { background: var(--accent-soft); }
-.field-error { color: var(--red); font-size: 12px; margin-top: 5px; min-height: 0; }
-.field-error:empty { display: none; }
-.strength { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-top: 9px; }
-.strength span { height: 4px; border-radius: 2px; background: var(--border); transition: background .2s; }
-.strength.s1 span:nth-child(-n+1) { background: var(--red); }
-.strength.s2 span:nth-child(-n+2) { background: var(--amber); }
-.strength.s3 span:nth-child(-n+3) { background: #5aa469; }
-.strength.s4 span { background: var(--green); }
-.strength-text { color: var(--muted); font-size: 12px; margin-top: 6px; }
-.check { display: flex; gap: 9px; align-items: flex-start; font-size: 13px; color: #33445a; margin: 4px 0 16px; cursor: pointer; }
-.check input { margin-top: 3px; accent-color: var(--accent); }
-.btn-primary {
-    width: 100%; padding: 12px; margin-top: 6px; border: 0; border-radius: 8px;
-    background: var(--accent); color: #ffffff; font-weight: 600; cursor: pointer;
-    transition: background .15s;
-}
-.btn-primary:hover { background: #1d4fd0; }
-.link { color: var(--accent); text-decoration: none; font-weight: 600; }
-.link:hover { text-decoration: underline; }
-.link.small { font-size: 12px; font-weight: 500; }
-.switch { text-align: center; font-size: 14px; color: var(--muted); margin-top: 22px; }
-.login-note { color: var(--muted); font-size: 12px; text-align: center; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
-
-/* Layout */
-.app { display: flex; min-height: 100vh; }
-.sidebar {
-    width: 248px; flex-shrink: 0; background: var(--sidebar);
-    border-right: 1px solid var(--border); padding: 22px 14px;
-    display: flex; flex-direction: column;
-    position: sticky; top: 0; height: 100vh;
-}
-.brand { display: flex; align-items: center; gap: 11px; padding: 0 8px 26px; }
-.brand-name { font-size: 18px; font-weight: 650; line-height: 1.2; }
-.brand-caption { color: var(--muted); font-size: 12px; }
-nav { display: flex; flex-direction: column; gap: 2px; }
-.nav-link {
-    display: flex; align-items: center; gap: 11px; padding: 10px 12px;
-    border-radius: 8px; color: var(--muted); text-decoration: none; font-size: 14px;
-    transition: background .15s, color .15s;
-}
-.nav-link svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.nav-link:hover { color: var(--text); background: rgba(15,40,80,.05); }
-.nav-link.active { color: var(--accent); background: var(--accent-soft); }
-.sidebar-bottom { margin-top: auto; border-top: 1px solid var(--border); padding: 16px 6px 0; }
-.admin-info { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
-.avatar {
-    width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft);
-    color: var(--accent); display: grid; place-items: center; font-weight: 650; font-size: 14px;
-}
-.admin-name { font-size: 13px; font-weight: 600; line-height: 1.3; }
-.admin-role { color: var(--muted); font-size: 12px; }
-.btn-ghost {
-    width: 100%; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px;
-    background: transparent; color: #33445a; cursor: pointer; text-align: left; font-size: 13px;
-}
-.btn-ghost:hover { border-color: var(--red); color: var(--red); }
-
-.main { flex: 1; min-width: 0; padding: 28px 32px 20px; max-width: 1400px; }
-.topbar { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 14px; margin-bottom: 24px; }
-.page-title { font-size: 24px; font-weight: 650; letter-spacing: -.01em; }
-.page-subtitle { color: var(--muted); font-size: 14px; margin-top: 2px; }
-.status-pill {
-    display: inline-flex; align-items: center; gap: 9px; padding: 8px 14px;
-    border: 1px solid var(--border); border-radius: 999px; background: var(--panel); font-size: 13px;
-}
-.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--amber); }
-.dot.online { background: var(--green); animation: pulse 2s ease-out infinite; }
-.dot.offline { background: var(--red); }
-@keyframes pulse {
-    0% { box-shadow: 0 0 0 0 rgba(18,165,102,.4); }
-    100% { box-shadow: 0 0 0 8px rgba(18,165,102,0); }
-}
-
-.panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; min-width: 0; box-shadow: 0 1px 2px rgba(15,40,80,.05); }
-.panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
-.panel-head h2 { font-size: 15px; font-weight: 650; }
-.panel-head .hint { color: var(--muted); font-size: 12px; }
-.section { margin-bottom: 18px; }
-
-/* Stat strip */
-.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0; overflow: hidden; }
-.stat { padding: 18px 20px; border-right: 1px solid var(--border); min-width: 0; }
-.stat:last-child { border-right: 0; }
-.stat-label { color: var(--muted); font-size: 13px; }
-.stat-value { font-size: 32px; font-weight: 650; letter-spacing: -.02em; line-height: 1.2; margin-top: 4px; overflow-wrap: anywhere; }
-.stat-foot { color: var(--muted); font-size: 12px; margin-top: 2px; }
-
-/* Monitoring grid */
-.grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); gap: 18px; }
-.side { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
-.frame {
-    position: relative; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
-    background-color: var(--inset);
-    background-image:
-        linear-gradient(rgba(91,107,126,.10) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(91,107,126,.10) 1px, transparent 1px);
-    background-size: 10% 10%;
-}
-.frame svg { display: block; width: 100%; height: auto; }
-.frame-empty {
-    position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
-    padding: 20px; color: var(--muted); font-size: 14px;
-}
-.box { fill: rgba(37,99,235,.12); stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.box-label { fill: var(--text); font-size: 15px; font-weight: 600; paint-order: stroke; stroke: var(--inset); stroke-width: 4px; }
-.meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
-.meta div { background: var(--inset); border: 1px solid var(--border); border-radius: 8px; padding: 11px 13px; min-width: 0; }
-.meta dt { color: var(--muted); font-size: 12px; }
-.meta dd { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-
-.chart { width: 100%; height: 130px; display: block; }
-.chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-.chart .area { fill: var(--accent-soft); stroke: none; }
-.chart .gridline { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.chart-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 4px; }
-
-.alert-list { list-style: none; display: flex; flex-direction: column; }
-.alert-list li { display: flex; gap: 11px; padding: 11px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
-.alert-list li:last-child { border-bottom: 0; padding-bottom: 0; }
-.alert-list li:first-child { padding-top: 0; }
-.alert-mark { width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; flex-shrink: 0; background: var(--muted); }
-.alert-mark.ok { background: var(--green); }
-.alert-mark.error { background: var(--red); }
-.alert-mark.info { background: var(--accent); }
-.alert-time { color: var(--muted); font-size: 12px; }
-.alert-empty { color: var(--muted); font-size: 13px; }
-
-/* Table */
-.badge { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--accent-soft); color: var(--accent); }
-.badge.offline { background: rgba(217,63,76,.10); color: var(--red); }
-.table-wrap { overflow-x: auto; }
-table { width: 100%; min-width: 620px; border-collapse: collapse; }
-th { text-align: left; color: var(--muted); font-size: 12px; font-weight: 600; padding: 10px 12px; border-bottom: 1px solid var(--border); }
-td { padding: 12px; border-bottom: 1px solid rgba(219,227,236,.9); font-size: 13px; }
-tbody tr:last-child td { border-bottom: 0; }
-tbody tr:hover { background: rgba(15,40,80,.03); }
-td.empty { text-align: center; color: var(--muted); padding: 30px; }
-.conf { display: flex; align-items: center; gap: 10px; min-width: 130px; }
-.conf-bar { flex: 1; height: 5px; border-radius: 3px; background: var(--inset); overflow: hidden; }
-.conf-bar span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
-.conf-val { width: 46px; text-align: right; font-weight: 600; }
-
-footer { color: #6b7c90; font-size: 12px; padding: 24px 0 4px; }
-
-@media (max-width: 1100px) {
-    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .stat:nth-child(2) { border-right: 0; }
-    .stat:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
-    .grid { grid-template-columns: 1fr; }
-}
-@media (max-width: 900px) {
-    .auth { grid-template-columns: 1fr; }
-    .auth-aside { display: none; }
-    .mobile-logo { display: grid; }
-}
-@media (max-width: 760px) {
-    .app { display: block; }
-    .sidebar { position: static; width: 100%; height: auto; padding: 14px; border-right: 0; border-bottom: 1px solid var(--border); }
-    .brand { padding-bottom: 12px; }
-    .sidebar-bottom { display: none; }
-    nav { flex-direction: row; overflow-x: auto; }
-    .nav-link { white-space: nowrap; padding: 9px 11px; font-size: 13px; }
-    .main { padding: 22px 16px 16px; }
-    .meta { grid-template-columns: 1fr; }
-    .stat-value { font-size: 26px; }
-}
-@media (max-width: 430px) {
-    .stat { padding: 14px; }
-    .page-title { font-size: 21px; }
-}
-@media (prefers-reduced-motion: reduce) {
-    html { scroll-behavior: auto; }
-    .dot.online { animation: none; }
-    * { transition: none !important; }
-}
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GridEye — Library Seat Monitoring Dashboard</title>
+  <link rel="stylesheet" href="css/variables.css">
+  <link rel="stylesheet" href="css/layout.css">
+  <link rel="stylesheet" href="css/components.css">
 </head>
 <body>
-
-<!-- Authentication -->
-<section id="authScreen" class="auth">
-    <aside class="auth-aside">
-        <div class="auth-brand">
-            <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div>
-            <span>GridEye</span>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
         </div>
-        <div class="auth-pitch">
-            <h2>See how your library is really used.</h2>
-            <p>Camera-based monitoring for seats, posture and left-behind items, in one place for your administrators.</p>
-            <ul>
-                <li><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Live occupancy from every connected camera</span></li>
-                <li><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Instant alerts when a camera goes offline</span></li>
-                <li><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Clear detection records for each tracked person</span></li>
-            </ul>
+        <div>
+          <h1 class="brand-title">GridEye Library Monitor</h1>
+          <p class="brand-subtitle">Privacy-first occupancy analytics &amp; unattended-item triage</p>
         </div>
-        <p class="auth-foot">GridEye Smart Library System</p>
-    </aside>
+      </div>
 
-    <div class="auth-main">
-        <div class="auth-card">
+      <div class="topbar-controls">
+        <label class="filter-field" for="studyAreaSelect">
+          <span>Study Area</span>
+          <select id="studyAreaSelect" class="filter-select" aria-label="Filter by study area">
+            <option value="all">All Areas</option>
+          </select>
+        </label>
 
-            <!-- Sign in -->
-            <div id="loginView">
-                <div class="logo mobile-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div>
-                <h1>Welcome back</h1>
-                <p class="lead">Sign in to open the monitoring dashboard.</p>
+        <label class="filter-field" for="cameraSelect">
+          <span>Camera</span>
+          <select id="cameraSelect" class="filter-select" aria-label="Filter by camera">
+            <option value="all">All Cameras</option>
+          </select>
+        </label>
 
-                <p id="loginNotice" class="notice hidden" role="status"></p>
-
-                <form id="loginForm" novalidate>
-                    <div class="field">
-                        <label for="loginEmail">Email address</label>
-                        <input type="email" id="loginEmail" placeholder="name@library.edu" autocomplete="username">
-                        <p class="field-error" id="err-loginEmail"></p>
-                    </div>
-                    <div class="field">
-                        <div class="label-row">
-                            <label for="loginPassword">Password</label>
-                            <a href="#" class="link small" id="forgotLink">Forgot password?</a>
-                        </div>
-                        <div class="input-wrap">
-                            <input type="password" id="loginPassword" placeholder="Enter your password" autocomplete="current-password">
-                            <button type="button" class="reveal" data-target="loginPassword" aria-label="Show password">Show</button>
-                        </div>
-                        <p class="field-error" id="err-loginPassword"></p>
-                    </div>
-                    <label class="check"><input type="checkbox" id="rememberMe"> <span>Keep me signed in on this device</span></label>
-                    <button type="submit" class="btn-primary">Sign in</button>
-                </form>
-
-                <p class="switch">New to GridEye? <a href="#" class="link" data-view="register">Create an account</a></p>
-                <p class="login-note">Prototype only. Connect ASP.NET Core Identity before using real accounts.</p>
-            </div>
-
-            <!-- Register -->
-            <div id="registerView" class="hidden">
-                <div class="logo mobile-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div>
-                <h1>Create your account</h1>
-                <p class="lead">Set up administrator access for your library.</p>
-
-                <form id="registerForm" novalidate>
-                    <div class="field">
-                        <label for="regName">Full name</label>
-                        <input type="text" id="regName" placeholder="Ayesha Khan" autocomplete="name">
-                        <p class="field-error" id="err-regName"></p>
-                    </div>
-                    <div class="field">
-                        <label for="regEmail">Email address</label>
-                        <input type="email" id="regEmail" placeholder="name@library.edu" autocomplete="email">
-                        <p class="field-error" id="err-regEmail"></p>
-                    </div>
-                    <div class="field">
-                        <label for="regPassword">Password</label>
-                        <div class="input-wrap">
-                            <input type="password" id="regPassword" placeholder="At least 8 characters" autocomplete="new-password">
-                            <button type="button" class="reveal" data-target="regPassword" aria-label="Show password">Show</button>
-                        </div>
-                        <div class="strength" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-                        <p class="strength-text" id="strengthText">Use 8 or more characters with letters and numbers.</p>
-                        <p class="field-error" id="err-regPassword"></p>
-                    </div>
-                    <div class="field">
-                        <label for="regConfirm">Confirm password</label>
-                        <div class="input-wrap">
-                            <input type="password" id="regConfirm" placeholder="Re-enter your password" autocomplete="new-password">
-                            <button type="button" class="reveal" data-target="regConfirm" aria-label="Show password">Show</button>
-                        </div>
-                        <p class="field-error" id="err-regConfirm"></p>
-                    </div>
-                    <label class="check"><input type="checkbox" id="regTerms"> <span>I agree to the Terms of Use and Privacy Policy</span></label>
-                    <p class="field-error" id="err-regTerms"></p>
-                    <button type="submit" class="btn-primary">Create account</button>
-                </form>
-
-                <p class="switch">Already have an account? <a href="#" class="link" data-view="login">Sign in</a></p>
-            </div>
-
+        <div class="status-pill" aria-live="polite">
+          <span id="healthDot" class="status-dot"></span>
+          <span id="healthText">Checking API…</span>
         </div>
+
+        <div class="status-pill">
+          <span id="cameraDot" class="status-dot"></span>
+          <span id="cameraStatusText">Camera: --</span>
+        </div>
+      </div>
+    </header>
+
+    <div id="offlineBanner" class="offline-banner hidden" role="alert">
+      <span id="offlineMessage">Connection to GridEye API lost. Retrying automatically…</span>
+      <span class="num" id="lastSyncText">Last sync: --</span>
     </div>
-</section>
 
-<!-- Dashboard -->
-<div id="dashboardApp" class="app hidden">
+    <section class="kpi-grid" aria-label="Live Seat Occupancy Summary">
+      <article class="kpi-card">
+        <span class="kpi-label">Total Seats</span>
+        <strong id="kpiTotal" class="kpi-value num">--</strong>
+        <span id="kpiAreaMeta" class="kpi-meta">Calibrated seats</span>
+      </article>
 
-    <aside class="sidebar">
-        <div class="brand">
-            <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div>
-            <div>
-                <div class="brand-name">GridEye</div>
-                <div class="brand-caption">Smart library system</div>
-            </div>
+      <article class="kpi-card kpi-free">
+        <span class="kpi-label">Free</span>
+        <strong id="kpiFree" class="kpi-value num">--</strong>
+        <span class="kpi-meta">Available now</span>
+      </article>
+
+      <article class="kpi-card kpi-occupied">
+        <span class="kpi-label">Occupied</span>
+        <strong id="kpiOccupied" class="kpi-value num">--</strong>
+        <span id="kpiOccupancyPct" class="kpi-meta">-- utilization</span>
+      </article>
+
+      <article class="kpi-card kpi-items">
+        <span class="kpi-label">Possible Unattended</span>
+        <strong id="kpiItems" class="kpi-value num">--</strong>
+        <span class="kpi-meta">Staff verification needed</span>
+      </article>
+
+      <article class="kpi-card kpi-unknown">
+        <span class="kpi-label">Unknown</span>
+        <strong id="kpiUnknown" class="kpi-value num">--</strong>
+        <span class="kpi-meta">Low confidence / offline</span>
+      </article>
+
+      <article class="kpi-card kpi-window">
+        <span class="kpi-label">5-Min Window</span>
+        <strong id="kpiWindowAvg" class="kpi-value num">--</strong>
+        <span id="kpiWindowMax" class="kpi-meta">Peak: -- · Samples: --</span>
+      </article>
+    </section>
+
+    <main class="workspace-grid">
+      <section class="panel" aria-labelledby="seatMapHeading">
+        <div class="panel-header">
+          <div>
+            <h2 id="seatMapHeading" class="panel-title">Live Interactive Seat Map</h2>
+            <p id="seatMapMeta" class="panel-subtitle">Click any calibrated seat rectangle to inspect its occupancy audit trail.</p>
+          </div>
+
+          <div class="legend" aria-label="Seat status legend">
+            <span class="legend-item"><span class="legend-swatch swatch-free"></span>Free</span>
+            <span class="legend-item"><span class="legend-swatch swatch-occupied"></span>Occupied</span>
+            <span class="legend-item"><span class="legend-swatch swatch-items"></span>Items Left Behind</span>
+            <span class="legend-item"><span class="legend-swatch swatch-unknown"></span>Unknown</span>
+          </div>
         </div>
 
-        <nav aria-label="Main">
-            <a class="nav-link active" href="#overview">
-                <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-                Overview
-            </a>
-            <a class="nav-link" href="#monitoring">
-                <svg viewBox="0 0 24 24"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
-                Live monitoring
-            </a>
-            <a class="nav-link" href="#alerts">
-                <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg>
-                Alerts
-            </a>
-            <a class="nav-link" href="#detections">
-                <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
-                Detections
-            </a>
-        </nav>
-
-        <div class="sidebar-bottom">
-            <div class="admin-info">
-                <div class="avatar" id="adminAvatar">A</div>
-                <div>
-                    <div class="admin-name" id="adminName">Administrator</div>
-                    <div class="admin-role">System admin</div>
-                </div>
-            </div>
-            <button id="logoutButton" class="btn-ghost" type="button">Sign out</button>
-        </div>
-    </aside>
-
-    <main class="main">
-
-        <header class="topbar" id="overview">
-            <div>
-                <h1 class="page-title">Dashboard overview</h1>
-                <p class="page-subtitle" id="welcomeText">Library activity and camera detections, refreshed every second.</p>
-            </div>
-            <div class="status-pill" role="status" aria-live="polite">
-                <span id="topStatusDot" class="dot"></span>
-                <span id="topStatusText">Waiting for camera</span>
-            </div>
-        </header>
-
-        <section class="panel stats section" aria-label="Latest observation">
-            <div class="stat">
-                <div class="stat-label">People detected</div>
-                <div class="stat-value num" id="peopleCount">--</div>
-                <div class="stat-foot">In the latest frame</div>
-            </div>
-            <div class="stat">
-                <div class="stat-label">Camera</div>
-                <div class="stat-value num" id="cameraId">--</div>
-                <div class="stat-foot">Connected camera ID</div>
-            </div>
-            <div class="stat">
-                <div class="stat-label">Frame number</div>
-                <div class="stat-value num" id="frameNumber">--</div>
-                <div class="stat-foot">Latest processed frame</div>
-            </div>
-            <div class="stat">
-                <div class="stat-label">Tracked people</div>
-                <div class="stat-value num" id="trackingCount">--</div>
-                <div class="stat-foot">With a tracking ID</div>
-            </div>
-        </section>
-
-        <div class="grid section" id="monitoring">
-            <section class="panel">
-                <div class="panel-head">
-                    <h2>Live monitoring</h2>
-                    <span class="badge" id="cameraTag">Waiting</span>
-                </div>
-
-                <div class="frame">
-                    <svg id="frameSvg" viewBox="0 0 1280 720" role="img" aria-label="Detected people in the latest camera frame"></svg>
-                    <div id="frameEmpty" class="frame-empty">Waiting for the first camera observation.</div>
-                </div>
-
-                <dl class="meta">
-                    <div><dt>Connection</dt><dd id="connection">Waiting</dd></div>
-                    <div><dt>Last update received</dt><dd class="num" id="lastUpdated">--</dd></div>
-                    <div><dt>Camera timestamp</dt><dd class="num" id="cameraTimestamp">--</dd></div>
-                </dl>
-            </section>
-
-            <div class="side">
-                <section class="panel">
-                    <div class="panel-head">
-                        <h2>Occupancy trend</h2>
-                        <span class="hint">Last 60 seconds</span>
-                    </div>
-                    <svg id="chart" class="chart" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="People detected over the last minute"></svg>
-                    <div class="chart-axis"><span>1 min ago</span><span id="chartMax">Peak --</span><span>Now</span></div>
-                </section>
-
-                <section class="panel" id="alerts">
-                    <div class="panel-head">
-                        <h2>Alerts</h2>
-                        <span class="hint">Most recent first</span>
-                    </div>
-                    <ul id="alertList" class="alert-list">
-                        <li class="alert-empty">No events yet. Connection changes appear here.</li>
-                    </ul>
-                </section>
-            </div>
+        <div class="seat-map-stage">
+          <svg id="seatMapSvg" class="seat-map-svg" viewBox="0 0 640 480" role="img" aria-label="2D library seat layout"></svg>
         </div>
 
-        <section class="panel section" id="detections">
-            <div class="panel-head">
-                <div>
-                    <h2>Person detections</h2>
-                    <p class="hint">Bounding box and confidence from the latest frame.</p>
-                </div>
-                <span class="badge num" id="recordCount">0 records</span>
-            </div>
+        <div id="seatChipStrip" class="seat-chip-strip" aria-label="Quick seat inspection buttons"></div>
+      </section>
 
-            <div class="table-wrap">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Tracking ID</th>
-                            <th>Confidence</th>
-                            <th>X</th>
-                            <th>Y</th>
-                            <th>Width</th>
-                            <th>Height</th>
-                        </tr>
-                    </thead>
-                    <tbody id="detectionTable" class="num">
-                        <tr><td colspan="6" class="empty">Waiting for camera data…</td></tr>
-                    </tbody>
-                </table>
-            </div>
-        </section>
+      <aside class="panel" aria-labelledby="alertsHeading">
+        <div class="panel-header">
+          <div>
+            <h2 id="alertsHeading" class="panel-title">Staff Alert Triage</h2>
+            <p class="panel-subtitle">Ordered by highest severity, then oldest timestamp</p>
+          </div>
+          <span id="alertCountBadge" class="badge badge-unknown num">0 Open</span>
+        </div>
 
-        <footer>GridEye smart library monitoring · Camera data comes from the GridEye backend API.</footer>
+        <p class="ethics-note">
+          <strong>Privacy &amp; Ethics:</strong> No facial recognition is used and tracking IDs are temporary.
+          Alerts indicate a <em>possible unattended item</em> and require staff verification.
+        </p>
+
+        <label class="staff-bar" for="staffIdInput">
+          <span>Staff Operator ID (for Verify / Dismiss audit log)</span>
+          <input id="staffIdInput" class="text-input" type="text" placeholder="e.g. staff.librarian1" autocomplete="username">
+        </label>
+
+        <div id="alertFeedback" class="toast-msg hidden" role="status"></div>
+        <div id="alertsContainer" class="alerts-list" aria-live="polite"></div>
+      </aside>
     </main>
-</div>
 
-<script>
-const API_URL = "/api/camera/latest";
-const HISTORY_SIZE = 60;
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-const $ = id => document.getElementById(id);
-const dashboardApp = $("dashboardApp");
-
-const history = [];
-const events = [];
-let wasOnline = null;
-let lastCount = null;
-let requestInProgress = false;
-
-/* ---------- Authentication (prototype only) ---------- */
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function setError(id, message) {
-    const input = $(id);
-    const err = $("err-" + id);
-    if (err) err.textContent = message || "";
-    if (input && input.type !== "checkbox") input.setAttribute("aria-invalid", message ? "true" : "false");
-}
-
-function clearErrors(formId) {
-    $(formId).querySelectorAll("input").forEach(i => setError(i.id, ""));
-}
-
-function showView(name) {
-    $("loginView").classList.toggle("hidden", name !== "login");
-    $("registerView").classList.toggle("hidden", name !== "register");
-    clearErrors("loginForm");
-    clearErrors("registerForm");
-    $("loginNotice").classList.add("hidden");
-}
-
-document.querySelectorAll("[data-view]").forEach(link => {
-    link.addEventListener("click", e => { e.preventDefault(); showView(link.dataset.view); });
-});
-
-$("forgotLink").addEventListener("click", e => {
-    e.preventDefault();
-    const n = $("loginNotice");
-    n.textContent = "Password reset isn't connected yet. Ask a system administrator to reset it.";
-    n.classList.remove("hidden");
-});
-
-document.querySelectorAll(".reveal").forEach(btn => {
-    btn.addEventListener("click", () => {
-        const input = $(btn.dataset.target);
-        const show = input.type === "password";
-        input.type = show ? "text" : "password";
-        btn.textContent = show ? "Hide" : "Show";
-        btn.setAttribute("aria-label", show ? "Hide password" : "Show password");
-    });
-});
-
-function passwordScore(pw) {
-    let score = 0;
-    if (pw.length >= 8) score++;
-    if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) score++;
-    if (/\d/.test(pw)) score++;
-    if (/[^A-Za-z0-9]/.test(pw) || pw.length >= 12) score++;
-    return pw ? Math.max(score, 1) : 0;
-}
-
-$("regPassword").addEventListener("input", () => {
-    const score = passwordScore($("regPassword").value);
-    const labels = ["Use 8 or more characters with letters and numbers.", "Weak password", "Fair password", "Good password", "Strong password"];
-    document.querySelector(".strength").className = "strength" + (score ? " s" + score : "");
-    $("strengthText").textContent = labels[score];
-});
-
-function enterDashboard(name) {
-    const display = name || "Administrator";
-    $("adminName").textContent = display;
-    $("adminAvatar").textContent = display.charAt(0).toUpperCase();
-    $("welcomeText").textContent = "Welcome back, " + display.split(" ")[0] + ". Camera detections refresh every second.";
-    $("authScreen").classList.add("hidden");
-    dashboardApp.classList.remove("hidden");
-    updateDashboard();
-}
-
-$("loginForm").addEventListener("submit", e => {
-    e.preventDefault();
-    const email = $("loginEmail").value.trim();
-    const password = $("loginPassword").value;
-    let ok = true;
-
-    setError("loginEmail", !email ? "Enter your email address." : !EMAIL_RE.test(email) ? "Enter a valid email address." : "");
-    setError("loginPassword", password ? "" : "Enter your password.");
-    ok = email && EMAIL_RE.test(email) && password;
-    if (!ok) return;
-
-    const known = registeredUsers[email.toLowerCase()];
-    enterDashboard(known ? known.name : email.split("@")[0]);
-});
-
-const registeredUsers = {};
-
-$("registerForm").addEventListener("submit", e => {
-    e.preventDefault();
-    const name = $("regName").value.trim();
-    const email = $("regEmail").value.trim();
-    const pw = $("regPassword").value;
-    const confirm = $("regConfirm").value;
-
-    const errors = {
-        regName: name.length < 2 ? "Enter your full name." : "",
-        regEmail: !email ? "Enter your email address." : !EMAIL_RE.test(email) ? "Enter a valid email address." : "",
-        regPassword: pw.length < 8 ? "Use at least 8 characters." : !/[A-Za-z]/.test(pw) || !/\d/.test(pw) ? "Include at least one letter and one number." : "",
-        regConfirm: confirm !== pw ? "Passwords don't match." : "",
-        regTerms: $("regTerms").checked ? "" : "Accept the terms to create an account."
-    };
-    Object.entries(errors).forEach(([id, msg]) => setError(id, msg));
-    if (Object.values(errors).some(Boolean)) return;
-
-    registeredUsers[email.toLowerCase()] = { name };
-    $("registerForm").reset();
-    document.querySelector(".strength").className = "strength";
-    $("strengthText").textContent = "Use 8 or more characters with letters and numbers.";
-    showView("login");
-    $("loginEmail").value = email;
-    $("loginNotice").textContent = "Account created. Sign in to continue.";
-    $("loginNotice").classList.remove("hidden");
-    $("loginPassword").focus();
-});
-
-$("logoutButton").addEventListener("click", () => {
-    dashboardApp.classList.add("hidden");
-    $("authScreen").classList.remove("hidden");
-    $("loginForm").reset();
-    showView("login");
-});
-
-/* ---------- Sidebar active link ---------- */
-document.querySelectorAll(".nav-link").forEach(link => {
-    link.addEventListener("click", () => {
-        document.querySelectorAll(".nav-link").forEach(l => l.classList.remove("active"));
-        link.classList.add("active");
-    });
-});
-
-/* ---------- Helpers ---------- */
-function formatTimestamp(value) {
-    if (!value) return "--";
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
-}
-
-function addEvent(type, message) {
-    events.unshift({ type, message, time: new Date().toLocaleTimeString() });
-    if (events.length > 8) events.pop();
-    renderEvents();
-}
-
-function renderEvents() {
-    const list = $("alertList");
-    list.replaceChildren();
-
-    events.forEach(item => {
-        const li = document.createElement("li");
-        const mark = document.createElement("span");
-        mark.className = "alert-mark " + item.type;
-
-        const body = document.createElement("div");
-        const text = document.createElement("div");
-        text.textContent = item.message;
-        const time = document.createElement("div");
-        time.className = "alert-time num";
-        time.textContent = item.time;
-
-        body.append(text, time);
-        li.append(mark, body);
-        list.appendChild(li);
-    });
-}
-
-function setCameraStatus(isOnline) {
-    $("topStatusDot").className = "dot " + (isOnline ? "online" : "offline");
-    $("topStatusText").textContent = isOnline ? "Camera connected" : "Camera disconnected";
-    $("connection").textContent = isOnline ? "Connected" : "Disconnected";
-
-    const tag = $("cameraTag");
-    tag.textContent = isOnline ? "Connected" : "Offline";
-    tag.className = "badge" + (isOnline ? "" : " offline");
-
-    if (wasOnline !== isOnline) {
-        if (isOnline) {
-            addEvent("ok", wasOnline === null ? "Camera API is responding." : "Camera connection restored.");
-        } else {
-            addEvent("error", "Camera data unavailable. Check the camera service and backend API.");
-        }
-        wasOnline = isOnline;
-    }
-}
-
-function showTableMessage(message) {
-    const table = $("detectionTable");
-    table.replaceChildren();
-    const cell = table.insertRow().insertCell();
-    cell.colSpan = 6;
-    cell.className = "empty";
-    cell.textContent = message;
-}
-
-/* ---------- Occupancy trend ---------- */
-function drawChart() {
-    const svg = $("chart");
-    const max = Math.max(4, ...history);
-    $("chartMax").textContent = history.length ? "Peak " + Math.max(...history) : "Peak --";
-
-    const step = 300 / (HISTORY_SIZE - 1);
-    const offset = (HISTORY_SIZE - history.length) * step;
-    const pts = history.map((v, i) => [offset + i * step, 95 - (v / max) * 85]);
-
-    let markup = "";
-    [10, 52.5, 95].forEach(y => {
-        markup += '<line class="gridline" x1="0" x2="300" y1="' + y + '" y2="' + y + '"/>';
-    });
-
-    if (pts.length > 1) {
-        const line = pts.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
-        const area = line + " " + pts[pts.length - 1][0].toFixed(1) + ",95 " + pts[0][0].toFixed(1) + ",95";
-        markup += '<polygon class="area" points="' + area + '"/>';
-        markup += '<polyline class="line" points="' + line + '"/>';
-    }
-    svg.innerHTML = markup;
-}
-
-/* ---------- Frame view ---------- */
-function guessFrameSize(data, people) {
-    const declaredW = Number(data.frameWidth ?? data.width);
-    const declaredH = Number(data.frameHeight ?? data.height);
-    if (declaredW > 0 && declaredH > 0) return [declaredW, declaredH];
-
-    let maxX = 0, maxY = 0;
-    people.forEach(p => {
-        const b = p.boundingBox ?? {};
-        maxX = Math.max(maxX, (Number(b.x) || 0) + (Number(b.width) || 0));
-        maxY = Math.max(maxY, (Number(b.y) || 0) + (Number(b.height) || 0));
-    });
-
-    const sizes = [[640, 480], [1280, 720], [1920, 1080], [3840, 2160]];
-    return sizes.find(s => maxX <= s[0] && maxY <= s[1]) || [maxX, maxY];
-}
-
-function drawFrame(data, people) {
-    const svg = $("frameSvg");
-    const [w, h] = guessFrameSize(data, people);
-    svg.setAttribute("viewBox", "0 0 " + w + " " + h);
-    svg.replaceChildren();
-
-    const fontSize = Math.max(14, Math.round(h / 40));
-
-    people.forEach(person => {
-        const b = person.boundingBox ?? {};
-        const x = Number(b.x), y = Number(b.y), bw = Number(b.width), bh = Number(b.height);
-        if (![x, y, bw, bh].every(Number.isFinite)) return;
-
-        const rect = document.createElementNS(SVG_NS, "rect");
-        rect.setAttribute("class", "box");
-        rect.setAttribute("x", x); rect.setAttribute("y", y);
-        rect.setAttribute("width", bw); rect.setAttribute("height", bh);
-        svg.appendChild(rect);
-
-        const confidence = Number(person.confidence);
-        const label = document.createElementNS(SVG_NS, "text");
-        label.setAttribute("class", "box-label");
-        label.setAttribute("x", x + 6);
-        label.setAttribute("y", Math.max(fontSize + 2, y - 8));
-        label.setAttribute("style", "font-size:" + fontSize + "px");
-        label.textContent = (person.trackId != null ? "#" + person.trackId : "Person") +
-            (Number.isFinite(confidence) ? " · " + Math.round(confidence * 100) + "%" : "");
-        svg.appendChild(label);
-    });
-}
-
-function setFrameMessage(message) {
-    const el = $("frameEmpty");
-    if (message) {
-        el.textContent = message;
-        el.classList.remove("hidden");
-    } else {
-        el.classList.add("hidden");
-    }
-}
-
-/* ---------- Detection table ---------- */
-function renderTable(people) {
-    const table = $("detectionTable");
-    table.replaceChildren();
-
-    people.forEach(person => {
-        const row = table.insertRow();
-        const box = person.boundingBox ?? {};
-        const confidence = Number(person.confidence);
-
-        row.insertCell().textContent = person.trackId ?? "Unavailable";
-
-        const confCell = row.insertCell();
-        if (Number.isFinite(confidence)) {
-            const pct = Math.max(0, Math.min(100, confidence * 100));
-            const wrap = document.createElement("div");
-            wrap.className = "conf";
-            const bar = document.createElement("div");
-            bar.className = "conf-bar";
-            const fill = document.createElement("span");
-            fill.style.width = pct + "%";
-            bar.appendChild(fill);
-            const val = document.createElement("span");
-            val.className = "conf-val";
-            val.textContent = pct.toFixed(1) + "%";
-            wrap.append(bar, val);
-            confCell.appendChild(wrap);
-        } else {
-            confCell.textContent = "--";
-        }
-
-        [box.x, box.y, box.width, box.height].forEach(v => {
-            row.insertCell().textContent = v ?? "--";
-        });
-    });
-}
-
-/* ---------- Data refresh ---------- */
-async function updateDashboard() {
-    if (requestInProgress) return;
-    requestInProgress = true;
-
-    try {
-        const response = await fetch(API_URL, { cache: "no-store" });
-        if (!response.ok) throw new Error("Camera API returned HTTP " + response.status);
-
-        const data = await response.json();
-        const people = Array.isArray(data.people) ? data.people : [];
-
-        setCameraStatus(true);
-
-        $("peopleCount").textContent = people.length;
-        $("cameraId").textContent = data.cameraId ?? "--";
-        $("frameNumber").textContent = data.frameNumber ?? "--";
-        $("trackingCount").textContent =
-            people.filter(p => p.trackId !== null && p.trackId !== undefined).length;
-        $("lastUpdated").textContent = new Date().toLocaleTimeString();
-        $("cameraTimestamp").textContent = formatTimestamp(data.timestamp);
-        $("recordCount").textContent = people.length + (people.length === 1 ? " record" : " records");
-
-        history.push(people.length);
-        if (history.length > HISTORY_SIZE) history.shift();
-        drawChart();
-
-        if (lastCount !== null && lastCount !== people.length) {
-            addEvent("info", "People in frame changed from " + lastCount + " to " + people.length + ".");
-        }
-        lastCount = people.length;
-
-        drawFrame(data, people);
-
-        if (people.length === 0) {
-            setFrameMessage("No people detected in the latest frame.");
-            showTableMessage("No people detected in the latest frame.");
-        } else {
-            setFrameMessage("");
-            renderTable(people);
-        }
-
-    } catch (error) {
-        console.error("Dashboard update failed:", error);
-
-        setCameraStatus(false);
-
-        ["peopleCount", "cameraId", "frameNumber", "trackingCount", "cameraTimestamp"]
-            .forEach(id => { $(id).textContent = "--"; });
-
-        $("frameSvg").replaceChildren();
-        setFrameMessage("Camera data is unavailable. Retrying every second.");
-        showTableMessage("Camera data is unavailable. Waiting for the next update.");
-        $("recordCount").textContent = "0 records";
-        lastCount = null;
-
-    } finally {
-        requestInProgress = false;
-    }
-}
-
-drawChart();
-
-setInterval(() => {
-    if (!dashboardApp.classList.contains("hidden")) updateDashboard();
-}, 1000);
-</script>
-
+    <section class="charts-grid" aria-label="Historical Occupancy Analytics">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Hourly Occupancy Profile (24h)</h2>
+            <p class="panel-subtitle">Peak vs. quiet study hours (UTC)</p>
+          </div>
+          <div id="peakQuietBadges" class="chart-badges"></div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="hourlyChart" aria-label="24-hour occupancy bar chart"></canvas>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">7-Day Daily Usage Trend</h2>
+            <p class="panel-subtitle">Average &amp; peak occupancy per day</p>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="dailyChart" aria-label="7-day occupancy trend line chart"></canvas>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Recent Occupancy Timeline</h2>
+            <p class="panel-subtitle">Occupied vs. Free vs. Unattended snapshots</p>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="timelineChart" aria-label="Recent occupancy timeline chart"></canvas>
+        </div>
+      </article>
+    </section>
+
+    <footer class="app-footer">
+      GridEye Library Seat Monitoring System · Live telemetry &amp; append-only SQL Server audit history
+    </footer>
+  </div>
+
+  <div id="seatDrawerBackdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+    <div class="drawer-panel">
+      <div class="drawer-header">
+        <div>
+          <h2 id="drawerTitle" class="panel-title">Seat Details</h2>
+          <p id="drawerSubtitle" class="panel-subtitle">--</p>
+        </div>
+        <button id="closeDrawerBtn" class="btn btn-ghost" type="button" aria-label="Close seat details">Close</button>
+      </div>
+
+      <div id="drawerMeta" class="drawer-meta-grid"></div>
+
+      <div>
+        <h3 class="panel-title">Recent Occupancy Audit Trail</h3>
+        <p class="panel-subtitle">Immutable transition history from OccupancyEvents</p>
+      </div>
+
+      <ul id="drawerHistoryList" class="timeline-list"></ul>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script type="module" src="js/app.js"></script>
 </body>
-</html>  
+</html>

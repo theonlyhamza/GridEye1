@@ -1,0 +1,55 @@
+:root {
+  color-scheme: dark;
+
+  /* Core dark navy/slate surfaces */
+  --bg-canvas: #070d18;
+  --bg-surface: #0f172a;
+  --bg-elevated: #162238;
+  --bg-inset: #0b1220;
+  --bg-hover: #1e2d48;
+
+  /* Borders */
+  --border-subtle: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(148, 163, 184, 0.30);
+
+  /* Text */
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+
+  /* Brand & interactive accents */
+  --accent: #38bdf8;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+
+  /* Seat & alert status palette */
+  --status-free: #10b981;
+  --status-free-soft: rgba(16, 185, 129, 0.16);
+  --status-occupied: #f43f5e;
+  --status-occupied-soft: rgba(244, 63, 94, 0.16);
+  --status-items: #f59e0b;
+  --status-items-soft: rgba(245, 158, 11, 0.18);
+  --status-unknown: #64748b;
+  --status-unknown-soft: rgba(100, 116, 139, 0.18);
+
+  --severity-critical: #ef4444;
+  --severity-high: #f97316;
+  --severity-medium: #eab308;
+  --severity-low: #38bdf8;
+
+  /* Typography & layout spacing */
+  --font-sans: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-panel: 0 10px 30px rgba(2, 6, 23, 0.45);
+  --shadow-drawer: -12px 0 40px rgba(2, 6, 23, 0.65);
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+}

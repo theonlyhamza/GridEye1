@@ -1,31 +1,33 @@
+"""Standalone camera connectivity verification using environment config (no hardcoded URLs)."""
+
+from __future__ import annotations
 
 import cv2
 
-# Replace this with the actual URL from your phone app.
-CAMERA_URL = "http://10.5.137.112:8080/video"
+from app.camera import CameraStream
+from app.config import load_config
 
-cap = cv2.VideoCapture(CAMERA_URL)
 
-if not cap.isOpened():
-    raise RuntimeError(
-        "Cannot connect to phone camera. "
-        "Check the IP address, URL and Wi-Fi."
-    )
+def main() -> None:
+    cfg = load_config()
+    print(f"Connecting to camera source from config: {cfg.camera_source!r}")
 
-print("GridEye camera connected. Press Q to exit.")
+    with CameraStream(source=cfg.camera_source) as stream:
+        width, height = stream.get_frame_size()
+        print(f"GridEye camera connected ({width}x{height}). Press 'q' to exit.")
 
-try:
-    while True:
-        success, frame = cap.read()
+        while True:
+            ok, frame = stream.read_frame()
+            if not ok or frame is None:
+                print("Unable to read a video frame after reconnection attempts.")
+                break
 
-        if not success:
-            print("Unable to read a video frame.")
-            break
+            cv2.imshow("GridEye - Camera Check", frame)
+            if (cv2.waitKey(1) & 0xFF) == ord("q"):
+                break
 
-        cv2.imshow("GridEye - Phone Camera", frame)
-
-        if cv2.waitKey(1) & 0xFF == ord("q"):
-            break
-finally:
-    cap.release()
     cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()

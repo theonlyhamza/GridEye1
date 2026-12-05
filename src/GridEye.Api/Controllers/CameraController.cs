@@ -1,6 +1,8 @@
-using Microsoft.AspNetCore.Mvc;
 using GridEye.Api.DTOs;
 using GridEye.Api.Services;
+using GridEye.Core.Interfaces;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace GridEye.Api.Controllers;
 
@@ -9,123 +11,81 @@ namespace GridEye.Api.Controllers;
 public class CameraController : ControllerBase
 {
     private readonly CameraSnapshotStore _store;
+    private readonly FrameValidator _validator;
+    private readonly OccupancyCoordinator _coordinator;
+    private readonly IUnitOfWork _unitOfWork;
 
-    public CameraController(CameraSnapshotStore store)
+    public CameraController(
+        CameraSnapshotStore store,
+        FrameValidator validator,
+        OccupancyCoordinator coordinator,
+        IUnitOfWork unitOfWork)
     {
         _store = store;
+        _validator = validator;
+        _coordinator = coordinator;
+        _unitOfWork = unitOfWork;
     }
 
-    // =====================================
-    // POST: api/camera/ingest
-    // Receives observations from Python
-    // =====================================
-
+    /// <summary>
+    /// Receives versioned JSON frame detections from the Python ML service.
+    /// </summary>
     [HttpPost("ingest")]
-    public IActionResult Ingest(CameraFrameDto request)
+    [EnableRateLimiting("ingestion")]
+    public async Task<IActionResult> Ingest([FromBody] CameraFrameDto? request, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.CameraId))
+        var validation = await _validator.ValidateAsync(request, _unitOfWork, cancellationToken);
+        if (!validation.IsValid)
         {
-            return BadRequest(new
+            return StatusCode(validation.StatusCode, new ProblemDetails
             {
-                message = "Camera ID is required."
+                Status = validation.StatusCode,
+                Title = validation.StatusCode == StatusCodes.Status404NotFound ? "Not Found" : "Bad Request",
+                Detail = validation.ErrorMessage,
+                Instance = HttpContext.Request.Path
             });
         }
 
-        if (request.FrameNumber < 0)
-        {
-            return BadRequest(new
-            {
-                message = "Frame number cannot be negative."
-            });
-        }
-
-        if (request.Timestamp.Offset != TimeSpan.Zero)
-        {
-            return BadRequest(new
-            {
-                message = "Timestamp must be in UTC."
-            });
-        }
-
-        if (request.People == null)
-        {
-            return BadRequest(new
-            {
-                message = "People list cannot be null."
-            });
-        }
-
-        foreach (var person in request.People)
-        {
-            if (person == null)
-            {
-                return BadRequest(new
-                {
-                    message = "Person detection cannot be null."
-                });
-            }
-
-            if (person.TrackId < 0)
-            {
-                return BadRequest(new
-                {
-                    message = "Tracking ID cannot be negative."
-                });
-            }
-
-            if (person.Confidence < 0 ||
-                person.Confidence > 1)
-            {
-                return BadRequest(new
-                {
-                    message = "Invalid confidence score."
-                });
-            }
-
-            if (person.BoundingBox == null)
-            {
-                return BadRequest(new
-                {
-                    message = "Bounding box is required."
-                });
-            }
-
-            var box = person.BoundingBox;
-
-            if (box.X < 0 || box.Y < 0 ||
-                box.Width <= 0 || box.Height <= 0)
-            {
-                return BadRequest(new
-                {
-                    message = "Invalid bounding box."
-                });
-            }
-        }
-
-        // Save latest observation
-        _store.Update(request);
+        _store.Update(request!);
+        var outcome = await _coordinator.ProcessObservationAsync(validation.Observation!, _unitOfWork, cancellationToken);
 
         return Ok(new
         {
-            message = "Camera frame received successfully.",
-            cameraId = request.CameraId,
+            message = outcome.Evaluation.IgnoredAsStale
+                ? "Stale frame ignored."
+                : "Camera frame received successfully.",
+            cameraId = request!.CameraId,
             frameNumber = request.FrameNumber,
             peopleReceived = request.People.Count,
+            objectsReceived = request.Objects.Count,
+            ignoredAsStale = outcome.Evaluation.IgnoredAsStale,
+            transitionsCommitted = outcome.Evaluation.Transitions.Count,
+            alertsRaised = outcome.PersistedAlerts.Count,
+            counts = outcome.Evaluation.Counts,
             receivedAt = DateTimeOffset.UtcNow
         });
     }
 
-    // =====================================
-    // GET: api/camera/latest
-    // Dashboard retrieves latest observation
-    // =====================================
+    /// <summary>
+    /// Lists registered cameras and active study areas for the dashboard selector.
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> GetCameras(CancellationToken cancellationToken)
+    {
+        var cameras = await _unitOfWork.Cameras.GetAllAsync(cancellationToken);
+        var studyAreas = await _unitOfWork.StudyAreas.GetAllActiveAsync(cancellationToken);
+        return Ok(new { studyAreas, cameras });
+    }
 
+    /// <summary>
+    /// Retrieves the latest raw camera frame payload for live dashboard overlay.
+    /// </summary>
     [HttpGet("latest")]
     public IActionResult GetLatest()
     {
         var latestFrame = _store.GetLatest();
 
-        if (latestFrame == null)
+        if (latestFrame is null)
         {
             return NotFound(new
             {

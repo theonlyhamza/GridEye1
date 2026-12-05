@@ -2,11 +2,16 @@
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
 .env
 .vs/
 bin/
 obj/
 *.user
 *.suo
+appsettings.Development.json
+appsettings.Local.json
+appsettings.*.local.json
+*.secrets.json
 test-videos/*
 !test-videos/README.md

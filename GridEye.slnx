@@ -2,5 +2,11 @@
   <Folder Name="/src/">
     <Project Path="src/GridEye.Api/GridEye.Api.csproj" />
     <Project Path="src/GridEye.Core/GridEye.Core.csproj" />
+    <Project Path="src/GridEye.Infrastructure/GridEye.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GridEye.IntegrationTests/GridEye.IntegrationTests.csproj" />
+    <Project Path="tests/GridEye.TestSupport/GridEye.TestSupport.csproj" />
+    <Project Path="tests/GridEye.UnitTests/GridEye.UnitTests.csproj" />
   </Folder>
 </Solution>
