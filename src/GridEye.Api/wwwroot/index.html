@@ -256,6 +256,37 @@ footer { color: #6b7c90; font-size: 12px; padding: 24px 0 4px; }
     .dot.online { animation: none; }
     * { transition: none !important; }
 }
+
+/* Dashboard visual improvements */
+
+.panel {
+    transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.panel:hover {
+    box-shadow: 0 5px 16px rgba(15, 40, 80, 0.08);
+}
+
+.stat {
+    transition: background 0.2s ease;
+}
+
+.stat:hover {
+    background: var(--inset);
+}
+
+.stat-value {
+    font-variant-numeric: tabular-nums;
+}
+
+.page-title {
+    line-height: 1.4;
+}
+
+.page-subtitle {
+    line-height: 1.6;
+} 
+
 </style>
 </head>
 <body>
