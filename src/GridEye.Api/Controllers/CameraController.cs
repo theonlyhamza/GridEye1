@@ -46,8 +46,9 @@ public class CameraController : ControllerBase
             });
         }
 
-        _store.Update(request!);
         var outcome = await _coordinator.ProcessObservationAsync(validation.Observation!, _unitOfWork, cancellationToken);
+        if (!outcome.Evaluation.IgnoredAsStale)
+            _store.Update(request!);
 
         return Ok(new
         {
@@ -81,9 +82,9 @@ public class CameraController : ControllerBase
     /// Retrieves the latest raw camera frame payload for live dashboard overlay.
     /// </summary>
     [HttpGet("latest")]
-    public IActionResult GetLatest()
+    public IActionResult GetLatest([FromQuery] string? cameraId = null)
     {
-        var latestFrame = _store.GetLatest();
+        var latestFrame = _store.GetLatest(cameraId);
 
         if (latestFrame is null)
         {

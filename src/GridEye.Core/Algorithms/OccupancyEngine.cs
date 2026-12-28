@@ -274,11 +274,13 @@ public sealed class OccupancyEngine
             var cameraSeats = _seatManager.GetSeatsByCamera(cameraId);
             foreach (var seat in cameraSeats)
             {
-                if (!seat.IsActive || seat.CurrentStatus == SeatStatus.Unknown)
+                if (!seat.IsActive)
                     continue;
 
                 var tracker = GetOrCreateTracker(seat.SeatId);
                 ResetPending(tracker);
+                if (seat.CurrentStatus == SeatStatus.Unknown)
+                    continue;
 
                 var evt = CommitTransition(
                     seat,

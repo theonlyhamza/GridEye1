@@ -161,6 +161,25 @@ public class OccupancyEngineTests
     }
 
     [Fact]
+    public void CameraTimeout_ClearsPendingPersonEvidenceEvenWhenSeatIsUnknown()
+    {
+        var manager = TestFixtures.CreateManagerWithDefaultSeats(SeatStatus.Unknown);
+        var engine = new OccupancyEngine(manager);
+        var person = new ObservedPerson { Confidence = 0.95, SeatId = "A1" };
+        var t0 = TestFixtures.BaseTimeUtc;
+
+        engine.ProcessObservation(TestFixtures.CreateObservation(t0, 1, people: [person]));
+        Assert.Empty(engine.EvaluateCameraTimeouts(t0.AddSeconds(16)).Transitions);
+
+        var reconnect = engine.ProcessObservation(TestFixtures.CreateObservation(t0.AddSeconds(17), 2, people: [person]));
+        Assert.Empty(reconnect.Transitions);
+        Assert.Equal(SeatStatus.Unknown, manager.GetAllSeats()["A1"]);
+
+        engine.ProcessObservation(TestFixtures.CreateObservation(t0.AddSeconds(22), 3, people: [person]));
+        Assert.Equal(SeatStatus.Occupied, manager.GetAllSeats()["A1"]);
+    }
+
+    [Fact]
     public void CameraTimeoutAndLowConfidence_TransitionSeatsToUnknown()
     {
         var t0 = TestFixtures.BaseTimeUtc;

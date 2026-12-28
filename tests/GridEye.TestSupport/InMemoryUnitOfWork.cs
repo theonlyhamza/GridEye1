@@ -24,10 +24,12 @@ public sealed class InMemoryUnitOfWork : IUnitOfWork
     public IAlertRepository Alerts => AlertStore;
 
     public int SaveChangesCalls { get; private set; }
+    public Exception? SaveFailure { get; set; }
 
     public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         SaveChangesCalls++;
+        if (SaveFailure is not null) return Task.FromException<int>(SaveFailure);
         return Task.FromResult(1);
     }
 }
