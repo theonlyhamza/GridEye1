@@ -495,7 +495,7 @@ PRINT 'Test Summary: ' + CAST(@PassedCount AS NVARCHAR(10)) + ' PASSED, '
 PRINT '============================================================';
 
 IF @FailedCount > 0
-BEGIN
+BEGIN;
     THROW 50099, 'One or more GridEyeDb verification tests failed.', 1;
 END;
 GO

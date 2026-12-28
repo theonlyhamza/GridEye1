@@ -724,12 +724,12 @@ BEGIN
     SET NOCOUNT ON;
 
     IF @NewStatus NOT IN (N'Acknowledged', N'Verified', N'Dismissed', N'Resolved')
-    BEGIN
+    BEGIN;
         THROW 50003, 'Invalid alert target status. Allowed: Acknowledged, Verified, Dismissed, Resolved.', 1;
     END;
 
     IF NULLIF(LTRIM(RTRIM(@VerifiedBy)), N'') IS NULL
-    BEGIN
+    BEGIN;
         THROW 50004, 'VerifiedBy staff identifier is required.', 1;
     END;
 
@@ -741,7 +741,7 @@ BEGIN
     WHERE AlertId = @AlertId;
 
     IF @@ROWCOUNT = 0
-    BEGIN
+    BEGIN;
         THROW 50005, 'AlertId was not found.', 1;
     END;
 END;

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -157,7 +158,7 @@ public class ApiIntegrationTests
     public async Task EndToEndFlow_IngestTransitionsSeat_RaisesAlert_AndStaffVerifiesAlert()
     {
         await using var factory = new GridEyeWebApplicationFactory();
-        using var client = factory.CreateClient();
+        using var client = await factory.CreateStaffClientAsync();
 
         var t0 = DateTimeOffset.UtcNow.AddSeconds(-20);
 
@@ -245,19 +246,22 @@ public class ApiIntegrationTests
         Assert.Equal(1, alerts.GetArrayLength());
         long alertId = alerts[0].GetProperty("alertId").GetInt64();
 
+        using var anonymous = factory.CreateClient();
+        var noLogin = await anonymous.PostAsJsonAsync($"/api/alerts/{alertId}/verify", new AlertActionRequestDto());
+        Assert.Equal(HttpStatusCode.Unauthorized, noLogin.StatusCode);
+
         // 4. Staff verifies the alert -> 200 OK; second verification -> 409 Conflict
         var verifyResp = await client.PostAsJsonAsync($"/api/alerts/{alertId}/verify", new AlertActionRequestDto
         {
-            StaffId = "staff.library1",
             Notes = "Secured backpack at reception."
         });
         Assert.Equal(HttpStatusCode.OK, verifyResp.StatusCode);
         var verifiedJson = await verifyResp.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("Verified", verifiedJson.GetProperty("status").GetString());
+        Assert.Equal(GridEyeWebApplicationFactory.StaffUser, verifiedJson.GetProperty("verifiedBy").GetString());
 
         var conflictResp = await client.PostAsJsonAsync($"/api/alerts/{alertId}/dismiss", new AlertActionRequestDto
         {
-            StaffId = "staff.library1",
             Notes = "Duplicate action"
         });
         Assert.Equal(HttpStatusCode.Conflict, conflictResp.StatusCode);
@@ -279,10 +283,47 @@ public class ApiIntegrationTests
     }
 
     [Fact]
+    public async Task Alert_IsResolvedAutomatically_WhenOwnerReturns()
+    {
+        await using var factory = new GridEyeWebApplicationFactory();
+        using var client = await factory.CreateStaffClientAsync();
+        var t0 = DateTimeOffset.UtcNow.AddSeconds(-30);
+        var box = new BoundingBoxDto { X = 80, Y = 120, Width = 60, Height = 70 };
+
+        async Task Send(int second, bool person)
+        {
+            var frame = new CameraFrameDto
+            {
+                SchemaVersion = 1, CameraId = "CAM01", Timestamp = t0.AddSeconds(second),
+                FrameNumber = second, FrameWidth = 640, FrameHeight = 480,
+                People = person ? [new PersonDetectionDto { Confidence = 0.9, SeatId = "A1", BoundingBox = box }] : [],
+                Objects = person ? [] : [new ObjectDetectionDto { ClassName = "backpack", Confidence = 0.9, SeatId = "A1", BoundingBox = box }]
+            };
+            var response = await client.SendAsync(CreateAuthorizedIngestRequest(frame));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        await Send(0, false);
+        await Send(5, false);
+        var open = await client.GetFromJsonAsync<JsonElement>("/api/alerts");
+        Assert.Equal(1, open.GetArrayLength());
+
+        await Send(10, true);
+        await Send(15, true);
+        var after = await client.GetFromJsonAsync<JsonElement>("/api/alerts");
+        Assert.Equal(0, after.GetArrayLength());
+    }
+
+    [Fact]
     public async Task SeatsCalibrate_UpdatesRectanglesAndPersists()
     {
         await using var factory = new GridEyeWebApplicationFactory();
-        using var client = factory.CreateClient();
+        using var client = await factory.CreateStaffClientAsync();
+
+        using var anonymous = factory.CreateClient();
+        var unauthorized = await anonymous.PutAsJsonAsync("/api/seats/calibrate", new SeatCalibrationRequestDto { CameraId = "CAM01" });
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        client.DefaultRequestHeaders.Add("X-Api-Key", GridEyeWebApplicationFactory.TestApiKey);
 
         var calResp = await client.PutAsJsonAsync("/api/seats/calibrate", new SeatCalibrationRequestDto
         {
@@ -305,5 +346,78 @@ public class ApiIntegrationTests
 
         var seatA3Resp = await client.GetAsync("/api/seats/A3");
         Assert.Equal(HttpStatusCode.OK, seatA3Resp.StatusCode);
+    }
+
+    private static object Credentials(string password) => new { userName = GridEyeWebApplicationFactory.StaffUser, password };
+
+    [Fact]
+    public async Task Data_RequiresSignIn_AndTemporaryPasswordMustBeChanged()
+    {
+        await using var factory = new GridEyeWebApplicationFactory();
+        using var client = factory.CreateClient();
+        foreach (var path in new[] { "/api/seats", "/api/alerts", "/api/camera", "/api/camera/latest", "/api/history/events", "/api/analytics/daily", "/api/auth/me" })
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(path)).StatusCode);
+
+        var temporary = await factory.CreateAccountAsync();
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/auth/login", Credentials(temporary))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/alerts")).StatusCode);
+
+        var tooShort = await client.PostAsJsonAsync("/api/auth/change-password", new { currentPassword = temporary, newPassword = "short" });
+        Assert.Equal(HttpStatusCode.BadRequest, tooShort.StatusCode);
+        var changed = await client.PostAsJsonAsync("/api/auth/change-password",
+            new { currentPassword = temporary, newPassword = GridEyeWebApplicationFactory.StaffPassword });
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/alerts")).StatusCode);
+
+        await client.PostAsJsonAsync("/api/auth/logout", new { });
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/alerts")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Login_LocksAccountAfterRepeatedFailures()
+    {
+        await using var factory = new GridEyeWebApplicationFactory();
+        using var client = factory.CreateClient();
+        var temporary = await factory.CreateAccountAsync();
+        for (int i = 0; i < 5; i++)
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/auth/login", Credentials("wrong"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/auth/login", Credentials(temporary))).StatusCode);
+    }
+
+    [Fact]
+    public async Task DisablingAccount_EndsExistingSession()
+    {
+        await using var factory = new GridEyeWebApplicationFactory();
+        using var client = await factory.CreateStaffClientAsync();
+        using (var scope = factory.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<GridEye.Api.Auth.StaffAccounts>()
+                .SetActiveAsync(GridEyeWebApplicationFactory.StaffUser, false);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/alerts")).StatusCode);
+    }
+
+    [Fact]
+    public async Task CameraService_CanReadSeatsWithApiKey_ButNotAlerts()
+    {
+        await using var factory = new GridEyeWebApplicationFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Api-Key", GridEyeWebApplicationFactory.TestApiKey);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/seats")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/alerts")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ImportUsers_CreatesAccountsFromUniversityCsv()
+    {
+        await using var factory = new GridEyeWebApplicationFactory();
+        using var client = factory.CreateClient();
+        var csv = Path.GetTempFileName();
+        await File.WriteAllLinesAsync(csv, new[] { "username,full name", "lib.a,Ayesha Khan", "lib.b,\"Bilal Ahmed\"" });
+        try
+        {
+            string[] args = ["import-users", csv];
+            Assert.Equal(0, await GridEye.Api.Auth.UserCommands.RunAsync(factory.Services, args));
+            Assert.Equal(1, await GridEye.Api.Auth.UserCommands.RunAsync(factory.Services, args)); // duplicates are refused
+        }
+        finally { File.Delete(csv); }
     }
 }

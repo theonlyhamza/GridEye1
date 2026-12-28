@@ -1,416 +1,229 @@
-/**
- * Main GridEye dashboard ES module entrypoint:
- * state store, 1.5s live polling, study-area/camera selectors, and offline banner.
- */
-
-import {
-  dismissAlert,
-  fetchAlerts,
-  fetchCamerasAndAreas,
-  fetchDailyUsage,
-  fetchHealth,
-  fetchLatestCameraFrame,
-  fetchPeakHours,
-  fetchSeatEvents,
-  fetchSeats,
-  fetchSnapshots,
-  fetchWindowStats,
-  verifyAlert,
-} from "./api.js";
+/** GridEye dashboard: choose an area (or all cameras split on screen); each camera has its own map and online/offline state. */
+import { dismissAlert, fetchAlerts, fetchCamerasAndAreas, fetchDailyUsage, fetchHealth, fetchMe, fetchPeakHours, fetchSeatEvents, fetchSeats, fetchSnapshots, logout, verifyAlert } from "./api.js";
+import { AREAS, areaNameForCamera, camerasForFilter, setAreas } from "./config.js";
 import { renderAlerts } from "./alerts.js";
 import { DashboardCharts } from "./charts.js";
 import { renderSeatDrawer, renderSeatMap } from "./seatMap.js";
 
 const LIVE_POLL_MS = 1500;
 const ANALYTICS_POLL_MS = 15000;
-const STAFF_STORAGE_KEY = "grideye.staffId";
+const WINDOW_MS = 5 * 60 * 1000;
+const FILTER_KEY = "grideye.areaFilter";
+const $ = id => document.getElementById(id);
 
-const $ = (id) => document.getElementById(id);
+const state = { filter: "all", cameras: [], seats: [], alerts: [], samples: [], serverUp: false, lastSyncAt: null, liveBusy: false, chartsBusy: false, panelsFor: "" };
+const charts = new DashboardCharts({ hourlyCanvas: $("hourlyChart"), dailyCanvas: $("dailyChart"), timelineCanvas: $("timelineChart"), peakQuietBadgesEl: $("peakQuietBadges") });
 
-const state = {
-  studyAreaFilter: "all",
-  cameraFilter: "all",
-  studyAreas: [],
-  cameras: [],
-  seats: [],
-  alerts: [],
-  latestFrame: null,
-  selectedSeat: null,
-  liveInFlight: false,
-  chartsInFlight: false,
-  lastSyncAt: null,
-};
-
-const charts = new DashboardCharts({
-  hourlyCanvas: $("hourlyChart"),
-  dailyCanvas: $("dailyChart"),
-  timelineCanvas: $("timelineChart"),
-  peakQuietBadgesEl: $("peakQuietBadges"),
-});
-
-function showAlertFeedback(message, isError = false) {
-  const el = $("alertFeedback");
-  el.textContent = message;
-  el.classList.remove("hidden");
-  el.style.borderColor = isError ? "rgba(244, 63, 94, 0.5)" : "rgba(56, 189, 248, 0.35)";
-  setTimeout(() => el.classList.add("hidden"), 4000);
+/* ---------- helpers ---------- */
+const selectedCameras = () => camerasForFilter(state.filter);
+const getCamera = id => state.cameras.find(c => String(c.cameraId).toUpperCase() === id);
+const seatsOf = id => state.seats.filter(s => String(s.cameraId).toUpperCase() === id);
+const cameraName = id => getCamera(id)?.name || id;
+function cameraState(id) {
+  if (!state.serverUp) return "offline";
+  const s = String(getCamera(id)?.status || "Offline").toLowerCase();
+  return s === "online" ? "online" : s === "degraded" ? "degraded" : "offline";
 }
+const stateLabel = st => st.charAt(0).toUpperCase() + st.slice(1);
 
-function getStaffIdOrWarn() {
-  const input = $("staffIdInput");
-  const staffId = input.value.trim();
-  if (!staffId) {
-    showAlertFeedback("Enter your Staff Operator ID before verifying or dismissing an alert.", true);
-    input.focus();
-    return null;
-  }
-  localStorage.setItem(STAFF_STORAGE_KEY, staffId);
-  return staffId;
+function toast(message, isError = false) {
+  const el = $("alertFeedback"); el.textContent = message; el.classList.remove("hidden");
+  el.style.borderColor = isError ? "rgba(244,63,94,.5)" : "rgba(56,189,248,.35)";
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add("hidden"), 4000);
 }
-
-function getFilteredSeats() {
-  return state.seats.filter((seat) => {
-    if (
-      state.studyAreaFilter !== "all" &&
-      String(seat.studyAreaId) !== String(state.studyAreaFilter)
-    ) {
-      return false;
-    }
-    if (
-      state.cameraFilter !== "all" &&
-      String(seat.cameraId).toLowerCase() !== String(state.cameraFilter).toLowerCase()
-    ) {
-      return false;
-    }
-    return true;
+/* ---------- camera status pills (header + per panel) ---------- */
+function renderCameraStatuses() {
+  const list = $("cameraStatusList"); list.replaceChildren();
+  selectedCameras().forEach(id => {
+    const st = cameraState(id);
+    const pill = document.createElement("span");
+    pill.className = `camera-state ${st}`; pill.textContent = `${id}: ${stateLabel(st)}`;
+    list.appendChild(pill);
+    const panelPill = document.querySelector(`[data-camera="${id}"] .camera-state`);
+    if (panelPill) { panelPill.className = `camera-state ${st}`; panelPill.textContent = stateLabel(st); }
+    document.querySelector(`[data-camera="${id}"]`)?.classList.toggle("is-offline", st === "offline");
   });
 }
 
-function getFilteredAlerts() {
-  const cameraAreaMap = new Map(
-    state.cameras.map((c) => [String(c.cameraId).toLowerCase(), c.studyAreaId])
-  );
-  return state.alerts.filter((alert) => {
-    const camKey = String(alert.cameraId || "").toLowerCase();
-    const resolvedAreaId = alert.studyAreaId ?? cameraAreaMap.get(camKey);
-    if (
-      state.studyAreaFilter !== "all" &&
-      resolvedAreaId !== undefined &&
-      String(resolvedAreaId) !== String(state.studyAreaFilter)
-    ) {
-      return false;
-    }
-    if (
-      state.cameraFilter !== "all" &&
-      camKey !== String(state.cameraFilter).toLowerCase()
-    ) {
-      return false;
-    }
-    return true;
+/* ---------- panels ---------- */
+function buildPanels() {
+  const ids = selectedCameras();
+  const key = `${state.filter}:${ids.join(",")}`;
+  if (state.panelsFor === key) return;
+  state.panelsFor = key;
+  const wrap = $("cameraMaps");
+  wrap.replaceChildren();
+  wrap.classList.toggle("split", ids.length > 1);
+  ids.forEach(id => {
+    const card = document.createElement("article"); card.className = "camera-map-card"; card.dataset.camera = id;
+    card.innerHTML = `
+      <div class="camera-map-heading">
+        <div><h3></h3><p></p></div>
+        <span class="camera-state offline">Offline</span>
+      </div>
+      <div class="offline-note">Camera is offline — seat data may be out of date.</div>
+      <div class="seat-map-stage"><svg class="seat-map-svg" role="img"></svg></div>
+      <div class="map-summary num"></div>`;
+    card.querySelector("h3").textContent = areaNameForCamera(id);
+    card.querySelector("svg").setAttribute("aria-label", `${areaNameForCamera(id)} seat map`);
+    wrap.appendChild(card);
   });
 }
 
-function getActiveCameraMetadata() {
-  if (state.cameraFilter !== "all") {
-    return (
-      state.cameras.find(
-        (c) => String(c.cameraId).toLowerCase() === String(state.cameraFilter).toLowerCase()
-      ) || null
-    );
-  }
-  return state.cameras[0] || null;
-}
-
-function populateSelectors(studyAreas, cameras) {
-  state.studyAreas = studyAreas;
-  state.cameras = cameras;
-
-  const areaSelect = $("studyAreaSelect");
-  const prevArea = state.studyAreaFilter;
-  areaSelect.replaceChildren(new Option("All Areas", "all"));
-  studyAreas.forEach((area) => {
-    areaSelect.appendChild(new Option(`${area.name} (${area.areaCode})`, String(area.studyAreaId)));
+function renderPanels() {
+  buildPanels();
+  selectedCameras().forEach(id => {
+    const card = document.querySelector(`[data-camera="${id}"]`); if (!card) return;
+    const cam = getCamera(id), seats = seatsOf(id);
+    card.querySelector(".camera-map-heading p").textContent = `${id} — ${cameraName(id)}`;
+    renderSeatMap({ svgEl: card.querySelector("svg"), seats, width: cam?.frameWidth || 640, height: cam?.frameHeight || 480, onSeatSelect: openSeat });
+    const free = seats.filter(s => s.currentStatus === "Free").length;
+    const occ = seats.filter(s => s.currentStatus === "Occupied").length;
+    card.querySelector(".map-summary").textContent = `${seats.length} seats · ${free} free · ${occ} occupied`;
   });
-  areaSelect.value = [...areaSelect.options].some((o) => o.value === prevArea) ? prevArea : "all";
-  state.studyAreaFilter = areaSelect.value;
-
-  const cameraSelect = $("cameraSelect");
-  const prevCam = state.cameraFilter;
-  cameraSelect.replaceChildren(new Option("All Cameras", "all"));
-  cameras
-    .filter(
-      (c) =>
-        state.studyAreaFilter === "all" ||
-        String(c.studyAreaId) === String(state.studyAreaFilter)
-    )
-    .forEach((cam) => {
-      cameraSelect.appendChild(new Option(`${cam.cameraId} — ${cam.name}`, cam.cameraId));
-    });
-  cameraSelect.value = [...cameraSelect.options].some((o) => o.value === prevCam) ? prevCam : "all";
-  state.cameraFilter = cameraSelect.value;
+  $("seatMapMeta").textContent = state.filter === "all"
+    ? "All cameras shown side by side. Click a seat for its history."
+    : `${AREAS[state.filter].name} · Click a seat for its history.`;
 }
 
-function updateKpiCards(filteredSeats, windowData) {
-  let free = 0;
-  let occupied = 0;
-  let items = 0;
-  let unknown = 0;
+/* ---------- KPIs ---------- */
+function recordSample() {
+  const now = Date.now();
+  const perCamera = {};
+  ALL().forEach(id => { perCamera[id] = seatsOf(id).filter(s => s.currentStatus === "Occupied").length; });
+  state.samples.push({ t: now, perCamera });
+  state.samples = state.samples.filter(s => now - s.t <= WINDOW_MS);
+}
+const ALL = () => camerasForFilter("all");
 
-  filteredSeats.forEach((s) => {
-    if (s.currentStatus === "Free") free += 1;
-    else if (s.currentStatus === "Occupied") occupied += 1;
-    else if (s.currentStatus === "ItemsLeftBehind") items += 1;
-    else unknown += 1;
-  });
-
-  const total = filteredSeats.length;
-  const pct = total > 0 ? Math.round((occupied / total) * 100) : 0;
-
-  $("kpiTotal").textContent = String(total);
-  $("kpiFree").textContent = String(free);
-  $("kpiOccupied").textContent = String(occupied);
-  $("kpiOccupancyPct").textContent = `${pct}% utilization`;
-  $("kpiItems").textContent = String(items);
-  $("kpiUnknown").textContent = String(unknown);
-
-  const areaText =
-    state.studyAreaFilter === "all"
-      ? "All monitored areas"
-      : state.studyAreas.find((a) => String(a.studyAreaId) === String(state.studyAreaFilter))?.name ||
-        "Selected area";
-  $("kpiAreaMeta").textContent = areaText;
-
-  if (windowData) {
-    $("kpiWindowAvg").textContent = Number(windowData.averageOccupied ?? 0).toFixed(1);
-    $("kpiWindowMax").textContent = `Peak: ${windowData.maxOccupied ?? 0} · Samples: ${windowData.sampleCount ?? 0}`;
-  }
+function renderKpis() {
+  const cams = selectedCameras();
+  const seats = cams.flatMap(seatsOf);
+  const count = st => seats.filter(s => s.currentStatus === st).length;
+  const total = seats.length, free = count("Free"), occ = count("Occupied"), items = count("ItemsLeftBehind");
+  $("kpiTotal").textContent = total; $("kpiFree").textContent = free; $("kpiOccupied").textContent = occ;
+  $("kpiItems").textContent = items; $("kpiUnknown").textContent = total - free - occ - items;
+  $("kpiOccupancyPct").textContent = `${total ? Math.round(occ / total * 100) : 0}% utilization`;
+  $("kpiAreaMeta").textContent = state.filter === "all" ? "All areas" : AREAS[state.filter].name;
+  const series = state.samples.map(s => cams.reduce((sum, id) => sum + (s.perCamera[id] || 0), 0));
+  const avg = series.length ? series.reduce((a, b) => a + b, 0) / series.length : 0;
+  $("kpiWindowAvg").textContent = avg.toFixed(1);
+  $("kpiWindowMax").textContent = `Peak: ${series.length ? Math.max(...series) : 0} · Samples: ${series.length}`;
 }
 
-function updateHealthIndicators(healthData) {
-  const isHealthy = healthData?.status === "Healthy";
-  $("healthDot").className = `status-dot ${isHealthy ? "online" : "offline"}`;
-  $("healthText").textContent = isHealthy
-    ? `API & SQL ${healthData.database}`
-    : "API Unhealthy";
-
-  const cameras = Array.isArray(healthData?.cameras) ? healthData.cameras : state.cameras;
-  const activeCam =
-    state.cameraFilter !== "all"
-      ? cameras.find((c) => c.cameraId === state.cameraFilter)
-      : cameras[0];
-
-  if (!activeCam) {
-    $("cameraDot").className = "status-dot";
-    $("cameraStatusText").textContent = "Camera: None";
-    return;
-  }
-
-  const camStatus = String(activeCam.status || "Offline");
-  const isOnline = camStatus === "Online";
-  const isDegraded = camStatus === "Degraded";
-  $("cameraDot").className = `status-dot ${isOnline ? "online" : isDegraded ? "degraded" : "offline"}`;
-  $("cameraStatusText").textContent = `${activeCam.cameraId}: ${camStatus}`;
+/* ---------- alerts ---------- */
+function visibleAlerts() {
+  const cams = selectedCameras();
+  return state.alerts.filter(a => cams.includes(String(a.cameraId || "").toUpperCase()));
+}
+function resolveAlert(alert) {
+  const camId = String(alert.cameraId || "").toUpperCase();
+  const seat = state.seats.find(s => s.seatId === alert.seatId);
+  return { hallName: areaNameForCamera(camId), cameraName: `${camId} — ${cameraName(camId)}`, seatLabel: seat?.label || alert.seatId || "--" };
+}
+async function alertAction(fn, alert, past) {
+  try { await fn(alert.alertId, ""); toast(`Alert for seat ${resolveAlert(alert).seatLabel} ${past}.`); await refreshLive(); return true; }
+  catch (e) { toast(`Could not update alert: ${e.message}`, true); return false; }
+}
+function renderAlertPanel() {
+  renderAlerts({ containerEl: $("alertsContainer"), badgeEl: $("alertCountBadge"), alerts: visibleAlerts(), resolve: resolveAlert,
+    onVerify: a => alertAction(verifyAlert, a, "verified"), onDismiss: a => alertAction(dismissAlert, a, "dismissed") });
 }
 
-function setOfflineState(isOffline, message = "") {
-  const banner = $("offlineBanner");
-  if (!isOffline) {
-    banner.classList.add("hidden");
-    return;
-  }
-  $("offlineMessage").textContent =
-    message || "Connection to GridEye API lost. Retrying automatically every 1.5s…";
-  $("lastSyncText").textContent = state.lastSyncAt
-    ? `Last sync: ${state.lastSyncAt.toLocaleTimeString()}`
-    : "Last sync: --";
-  banner.classList.remove("hidden");
+/* ---------- seat drawer ---------- */
+async function openSeat(seat) {
+  let events = [], error = null;
+  try { events = await fetchSeatEvents(seat.seatId, 30); } catch (e) { error = e.message; }
+  const camId = String(seat.cameraId).toUpperCase();
+  renderSeatDrawer({ backdropEl: $("seatDrawerBackdrop"), titleEl: $("drawerTitle"), subtitleEl: $("drawerSubtitle"), metaEl: $("drawerMeta"), listEl: $("drawerHistoryList"),
+    seat, areaName: areaNameForCamera(camId), cameraName: `${camId} — ${cameraName(camId)}`, events, error });
 }
 
-async function handleSeatClick(seat) {
-  state.selectedSeat = seat;
+/* ---------- refresh loops ---------- */
+function setBanner(show, message = "") {
+  const b = $("offlineBanner");
+  if (!show) { b.classList.add("hidden"); return; }
+  $("offlineMessage").textContent = message || "Cannot reach the GridEye server. Retrying…";
+  $("lastSyncText").textContent = state.lastSyncAt ? `Last sync: ${state.lastSyncAt.toLocaleTimeString()}` : "Last sync: --";
+  b.classList.remove("hidden");
+}
+function renderAll() { renderCameraStatuses(); renderKpis(); renderPanels(); renderAlertPanel(); }
+
+async function refreshLive() {
+  if (state.liveBusy) return; state.liveBusy = true;
   try {
-    const events = await fetchSeatEvents(seat.seatId, 30);
-    renderSeatDrawer({
-      backdropEl: $("seatDrawerBackdrop"),
-      titleEl: $("drawerTitle"),
-      subtitleEl: $("drawerSubtitle"),
-      metaEl: $("drawerMeta"),
-      listEl: $("drawerHistoryList"),
-      seat,
-      events,
-    });
-  } catch (error) {
-    renderSeatDrawer({
-      backdropEl: $("seatDrawerBackdrop"),
-      titleEl: $("drawerTitle"),
-      subtitleEl: $("drawerSubtitle"),
-      metaEl: $("drawerMeta"),
-      listEl: $("drawerHistoryList"),
-      seat,
-      events: [],
-      error: error.message,
-    });
-  }
-}
-
-async function handleAlertAction(actionFn, alert, notes, verbPast) {
-  const staffId = getStaffIdOrWarn();
-  if (!staffId) return false;
-
-  try {
-    await actionFn(alert.alertId, staffId, notes);
-    showAlertFeedback(`Alert #${alert.alertId} (${alert.seatId}) ${verbPast} by ${staffId}.`);
-    await refreshLiveState();
-    return true;
-  } catch (error) {
-    showAlertFeedback(`Failed to update alert #${alert.alertId}: ${error.message}`, true);
-    await refreshLiveState();
-    return false;
-  }
-}
-
-function renderWorkspace() {
-  const filteredSeats = getFilteredSeats();
-  const filteredAlerts = getFilteredAlerts();
-  const activeCamera = getActiveCameraMetadata();
-
-  renderSeatMap({
-    svgEl: $("seatMapSvg"),
-    chipStripEl: $("seatChipStrip"),
-    metaEl: $("seatMapMeta"),
-    seats: filteredSeats,
-    selectedCamera: activeCamera,
-    latestFrame: state.latestFrame,
-    onSeatSelect: handleSeatClick,
-  });
-
-  renderAlerts({
-    containerEl: $("alertsContainer"),
-    badgeEl: $("alertCountBadge"),
-    alerts: filteredAlerts,
-    onVerify: (alert, notes) => handleAlertAction(verifyAlert, alert, notes, "verified"),
-    onDismiss: (alert, notes) => handleAlertAction(dismissAlert, alert, notes, "dismissed"),
-  });
-}
-
-async function refreshLiveState() {
-  if (state.liveInFlight) return;
-  state.liveInFlight = true;
-
-  try {
-    const [healthData, seatsData, alertsData, windowData, latestFrame] = await Promise.all([
-      fetchHealth(),
-      fetchSeats(),
-      fetchAlerts(),
-      fetchWindowStats(),
-      fetchLatestCameraFrame(),
-    ]);
-
-    if (!state.cameras.length || !state.studyAreas.length) {
-      const meta = await fetchCamerasAndAreas();
-      populateSelectors(meta.studyAreas || [], meta.cameras || []);
-    } else if (Array.isArray(healthData?.cameras) && healthData.cameras.length) {
-      state.cameras = healthData.cameras;
-    }
-
+    const [health, seatsData, alertsData] = await Promise.all([fetchHealth(), fetchSeats(), fetchAlerts()]);
+    if (Array.isArray(health?.cameras)) state.cameras = health.cameras;
     state.seats = Array.isArray(seatsData?.seats) ? seatsData.seats : [];
     state.alerts = Array.isArray(alertsData) ? alertsData : [];
-    state.latestFrame = latestFrame;
-    state.lastSyncAt = new Date();
-
-    setOfflineState(false);
-    updateHealthIndicators(healthData);
-    updateKpiCards(getFilteredSeats(), windowData);
-    renderWorkspace();
-  } catch (error) {
-    console.error("Live refresh error:", error);
-    setOfflineState(true, `API unreachable (${error.message}). Retrying every 1.5s…`);
-    $("healthDot").className = "status-dot offline";
-    $("healthText").textContent = "API Offline";
-  } finally {
-    state.liveInFlight = false;
-  }
+    state.serverUp = true; state.lastSyncAt = new Date();
+    recordSample(); setBanner(false);
+  } catch (e) {
+    console.error("Live refresh failed:", e);
+    state.serverUp = false; setBanner(true, `Cannot reach the GridEye server (${e.message}). Retrying…`);
+  } finally { state.liveBusy = false; renderAll(); }
 }
 
-async function refreshAnalyticsCharts() {
-  if (state.chartsInFlight) return;
-  state.chartsInFlight = true;
-
+async function refreshCharts() {
+  if (state.chartsBusy) return; state.chartsBusy = true;
   try {
-    const areaId = state.studyAreaFilter === "all" ? null : Number(state.studyAreaFilter);
-    const [peakData, dailyData, snapshots] = await Promise.all([
-      fetchPeakHours(7, 3, areaId),
-      fetchDailyUsage(7, areaId),
-      fetchSnapshots(areaId),
-    ]);
+    const cams = selectedCameras();
+    const areaId = cams.length === 1 ? (getCamera(cams[0])?.studyAreaId ?? null) : null;
+    const since = new Date(Date.now() - 30 * 60 * 1000);
+    const [peak, daily, snaps] = await Promise.all([fetchPeakHours(7, 3, areaId), fetchDailyUsage(7, areaId), fetchSnapshots(null, since)]);
+    charts.updateHourly(peak); charts.updateDaily(daily);
+    const BUCKET = 30000, buckets = new Map();
+    cams.forEach(id => buckets.set(id, new Map()));
+    (Array.isArray(snaps) ? snaps : []).forEach(s => {
+      const id = String(s.cameraId).toUpperCase(); if (!buckets.has(id)) return;
+      buckets.get(id).set(Math.floor(new Date(s.recordedAtUtc).getTime() / BUCKET), s.occupiedCount);
+    });
+    const keys = [...new Set([...buckets.values()].flatMap(m => [...m.keys()]))].sort((a, b) => a - b);
+    charts.updateTimeline(keys.map(k => new Date(k * BUCKET).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })),
+      cams.map(id => ({ name: `${id} ${areaNameForCamera(id)}`, data: keys.map(k => buckets.get(id).get(k) ?? null) })));
+  } catch (e) { console.error("Analytics refresh failed:", e); } finally { state.chartsBusy = false; }
+}
 
-    const filteredSnapshots =
-      state.cameraFilter === "all"
-        ? snapshots
-        : snapshots.filter(
-            (s) => String(s.cameraId).toLowerCase() === String(state.cameraFilter).toLowerCase()
-          );
+/* ---------- events / boot ---------- */
+async function loadLayout() {
+  const meta = await fetchCamerasAndAreas();
+  state.cameras = meta.cameras || [];
+  setAreas(meta.studyAreas, state.cameras);
+  const select = $("areaSelect");
+  select.replaceChildren(new Option("All Cameras (split screen)", "all"),
+    ...Object.entries(AREAS).map(([code, area]) => new Option(area.name, code)));
+  const saved = localStorage.getItem(FILTER_KEY);
+  state.filter = saved && AREAS[saved] ? saved : "all";
+  select.value = state.filter;
+}
 
-    charts.updateHourly(peakData);
-    charts.updateDaily(dailyData);
-    charts.updateTimeline(filteredSnapshots);
-  } catch (error) {
-    console.error("Analytics refresh error:", error);
-  } finally {
-    state.chartsInFlight = false;
+function bind() {
+  const select = $("areaSelect");
+  select.addEventListener("change", e => {
+    state.filter = e.target.value; localStorage.setItem(FILTER_KEY, state.filter);
+    renderAll(); refreshCharts();
+  });
+  const close = () => $("seatDrawerBackdrop").classList.add("hidden");
+  $("closeDrawerBtn").addEventListener("click", close);
+  $("seatDrawerBackdrop").addEventListener("click", e => { if (e.target === $("seatDrawerBackdrop")) close(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+}
+
+async function boot() {
+  let me;
+  try { me = await fetchMe(); }
+  catch (e) { setBanner(true, e.message); setTimeout(boot, 3000); return; }
+  if (me.mustChangePassword) { window.location.assign("login.html"); return; }
+  $("userName").textContent = me.fullName;
+  $("logoutBtn").addEventListener("click", async () => { try { await logout(); } finally { window.location.assign("login.html"); } });
+  bind();
+  // Without the layout there is nothing to draw, so retry until the server answers.
+  for (;;) {
+    try { await loadLayout(); break; }
+    catch (e) { setBanner(true, `Cannot reach the GridEye server (${e.message}). Retrying…`); await new Promise(r => setTimeout(r, 3000)); }
   }
+  renderAll();
+  await refreshLive(); await refreshCharts();
+  setInterval(refreshLive, LIVE_POLL_MS); setInterval(refreshCharts, ANALYTICS_POLL_MS);
 }
-
-function bindEvents() {
-  const savedStaff = localStorage.getItem(STAFF_STORAGE_KEY);
-  $("staffIdInput").value = savedStaff || "staff.librarian1";
-
-  $("studyAreaSelect").addEventListener("change", (event) => {
-    state.studyAreaFilter = event.target.value;
-    populateSelectors(state.studyAreas, state.cameras);
-    updateKpiCards(getFilteredSeats(), null);
-    renderWorkspace();
-    refreshLiveState();
-    refreshAnalyticsCharts();
-  });
-
-  $("cameraSelect").addEventListener("change", (event) => {
-    state.cameraFilter = event.target.value;
-    updateKpiCards(getFilteredSeats(), null);
-    renderWorkspace();
-  });
-
-  $("closeDrawerBtn").addEventListener("click", () => {
-    $("seatDrawerBackdrop").classList.add("hidden");
-  });
-
-  $("seatDrawerBackdrop").addEventListener("click", (event) => {
-    if (event.target === $("seatDrawerBackdrop")) {
-      $("seatDrawerBackdrop").classList.add("hidden");
-    }
-  });
-
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      $("seatDrawerBackdrop").classList.add("hidden");
-    }
-  });
-}
-
-async function bootstrap() {
-  bindEvents();
-  try {
-    const meta = await fetchCamerasAndAreas();
-    populateSelectors(meta.studyAreas || [], meta.cameras || []);
-  } catch (error) {
-    console.warn("Initial metadata load failed:", error);
-  }
-
-  await refreshLiveState();
-  await refreshAnalyticsCharts();
-
-  setInterval(refreshLiveState, LIVE_POLL_MS);
-  setInterval(refreshAnalyticsCharts, ANALYTICS_POLL_MS);
-}
-
-bootstrap();
+boot();

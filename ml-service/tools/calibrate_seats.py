@@ -27,9 +27,15 @@ def _next_seat_id(existing: List[SeatRegion], prefix: str = "A") -> str:
     return f"{prefix}{idx}"
 
 
-def run_calibration(push_to_api: bool = False, prefix: str = "A") -> None:
+def run_calibration(push_to_api: bool = False, prefix: str = "", camera: int = 1) -> None:
     cfg = load_config()
-    seats: List[SeatRegion] = load_seats_from_json(cfg.seats_file)
+    camera_id = cfg.camera_id if camera == 1 else cfg.camera2_id
+    source = cfg.camera_source if camera == 1 else cfg.camera2_source
+    if source is None:
+        raise SystemExit("GRIDEYE_CAMERA2_SOURCE is not set in .env")
+    prefix = prefix or ("A" if camera == 1 else f"{camera_id}-S")
+    seats_file = cfg.seats_file if camera == 1 else cfg.seats_file.with_name(f"seats_{camera_id}.json")
+    seats: List[SeatRegion] = load_seats_from_json(seats_file)
 
     drawing = False
     paused = False
@@ -64,14 +70,14 @@ def run_calibration(push_to_api: bool = False, prefix: str = "A") -> None:
     cv2.namedWindow(window_name)
     cv2.setMouseCallback(window_name, on_mouse)
 
-    with CameraStream(source=cfg.camera_source) as camera:
+    with CameraStream(source=source) as stream:
         while True:
             if not paused or frozen_frame is None:
-                ok, frame = camera.read_frame()
+                ok, frame = stream.read_frame()
                 if not ok or frame is None:
                     print("[CALIBRATE] Lost camera frame.")
                     break
-                frozen_frame = frame
+                frozen_frame = cv2.resize(frame, (640, 480))  # same size as the live service
 
             preview = frozen_frame.copy()
             for seat in seats:
@@ -99,12 +105,12 @@ def run_calibration(push_to_api: bool = False, prefix: str = "A") -> None:
                 removed = seats.pop()
                 print(f"[CALIBRATE] Removed {removed.seat_id}")
             elif key == ord("s"):
-                save_seats_to_json(cfg.seats_file, cfg.camera_id, seats)
-                print(f"[CALIBRATE] Saved {len(seats)} seat(s) to {cfg.seats_file}")
+                save_seats_to_json(seats_file, camera_id, seats)
+                print(f"[CALIBRATE] Saved {len(seats)} seat(s) to {seats_file}")
                 if push_to_api and seats:
                     client = BackendClient(base_url=cfg.api_base_url, api_key=cfg.api_key)
                     try:
-                        client.push_calibrated_seats(cfg.camera_id, seats)
+                        client.push_calibrated_seats(camera_id, seats)
                         print(f"[CALIBRATE] Pushed {len(seats)} seat(s) to {cfg.calibrate_url}")
                     except Exception as exc:
                         print(f"[CALIBRATE] API push failed: {exc}")
@@ -119,9 +125,10 @@ def run_calibration(push_to_api: bool = False, prefix: str = "A") -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Interactive GridEye seat calibration tool.")
     parser.add_argument("--push", action="store_true", help="Push saved seats to PUT /api/seats/calibrate.")
-    parser.add_argument("--prefix", default="A", help="Seat ID prefix (default: A -> A1, A2, ...).")
+    parser.add_argument("--prefix", default="", help="Seat ID prefix (default: A for camera 1, CAM02-S for camera 2).")
+    parser.add_argument("--camera", type=int, choices=(1, 2), default=1, help="Which .env camera to calibrate.")
     args = parser.parse_args()
-    run_calibration(push_to_api=args.push, prefix=args.prefix)
+    run_calibration(push_to_api=args.push, prefix=args.prefix, camera=args.camera)
 
 
 if __name__ == "__main__":

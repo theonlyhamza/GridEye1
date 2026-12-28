@@ -39,14 +39,19 @@ public sealed class OccupancyBackgroundService : BackgroundService
             _logger.LogWarning(ex, "Initial seat/alert hydration deferred until database is available.");
         }
 
-        using var timer = new PeriodicTimer(_interval);
+        // Camera timeouts are checked often; snapshots are stored at the configured interval.
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        var nextSnapshotUtc = DateTimeOffset.UtcNow + _interval;
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             try
             {
                 using var scope = _scopeFactory.CreateScope();
                 var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-                await _coordinator.RunPeriodicMaintenanceAsync(DateTimeOffset.UtcNow, unitOfWork, stoppingToken);
+                var now = DateTimeOffset.UtcNow;
+                bool snapshot = now >= nextSnapshotUtc;
+                await _coordinator.RunPeriodicMaintenanceAsync(now, unitOfWork, snapshot, stoppingToken);
+                if (snapshot) nextSnapshotUtc = now + _interval;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

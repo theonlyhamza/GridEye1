@@ -48,17 +48,8 @@ public class AlertsController : ControllerBase
         AlertActionRequestDto? request,
         CancellationToken cancellationToken)
     {
-        if (request is null || string.IsNullOrWhiteSpace(request.StaffId))
-        {
-            return BadRequest(new ProblemDetails
-            {
-                Status = StatusCodes.Status400BadRequest,
-                Title = "Bad Request",
-                Detail = "StaffId is required to verify or dismiss an alert."
-            });
-        }
-
-        var outcome = await _coordinator.UpdateAlertStatusAsync(id, targetStatus, request, _unitOfWork, cancellationToken);
+        var outcome = await _coordinator.UpdateAlertStatusAsync(
+            id, targetStatus, User.Identity!.Name!, request?.Notes, _unitOfWork, cancellationToken);
         if (!outcome.Found)
         {
             return NotFound(new ProblemDetails

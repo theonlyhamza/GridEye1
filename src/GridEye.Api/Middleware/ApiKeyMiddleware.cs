@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Mvc;
 
+using GridEye.Core.Models;
+
 namespace GridEye.Api.Middleware;
 
 /// <summary>
@@ -26,17 +28,47 @@ public sealed class ApiKeyMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        var path = context.Request.Path;
+        var request = context.Request;
+        var path = request.Path;
 
-        if (IsExcludedPath(path) || !RequiresApiKey(path))
+        // Pages and scripts are public; health checks and sign-in must work without a session.
+        if (!path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/api/health", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/api/auth/login", StringComparison.OrdinalIgnoreCase))
         {
             await _next(context);
             return;
         }
 
-        var headerName = _configuration["Security:ApiKeyHeaderName"];
-        if (string.IsNullOrWhiteSpace(headerName))
-            headerName = "X-Api-Key";
+        // The camera service has no user account: it uses the API key, and only for these calls.
+        bool machineWrite =
+            path.StartsWithSegments("/api/camera/ingest", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWithSegments("/api/seats/calibrate", StringComparison.OrdinalIgnoreCase);
+        bool machineSeatRead =
+            HttpMethods.IsGet(request.Method)
+            && path.StartsWithSegments("/api/seats", StringComparison.OrdinalIgnoreCase)
+            && context.User.Identity?.IsAuthenticated != true
+            && request.Headers.ContainsKey(HeaderName());
+
+        if (!machineWrite && !machineSeatRead)
+        {
+            if (context.Items[nameof(StaffUser)] is not StaffUser user)
+            {
+                await WriteProblemAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized", "Sign in required.");
+                return;
+            }
+
+            if (user.MustChangePassword && !path.StartsWithSegments("/api/auth", StringComparison.OrdinalIgnoreCase))
+            {
+                await WriteProblemAsync(context, StatusCodes.Status403Forbidden, "Forbidden", "Change your temporary password first.");
+                return;
+            }
+
+            await _next(context);
+            return;
+        }
+
+        var headerName = HeaderName();
 
         var expectedKey = _configuration["Security:IngestionApiKey"];
         if (string.IsNullOrWhiteSpace(expectedKey))
@@ -48,7 +80,7 @@ public sealed class ApiKeyMiddleware
             await WriteProblemAsync(
                 context,
                 StatusCodes.Status503ServiceUnavailable,
-                "Ingestion API key is not configured.",
+                "API key is not configured.",
                 "Configure Security:IngestionApiKey or GRIDEYE_API_KEY outside Git.");
             return;
         }
@@ -67,7 +99,7 @@ public sealed class ApiKeyMiddleware
         var providedKey = providedValues.ToString();
         if (!ConstantTimeEquals(expectedKey, providedKey))
         {
-            _logger.LogWarning("Rejected ingestion request with invalid API key from {RemoteIp}",
+            _logger.LogWarning("Rejected request with invalid API key from {RemoteIp}",
                 context.Connection.RemoteIpAddress);
             await WriteProblemAsync(
                 context,
@@ -80,13 +112,11 @@ public sealed class ApiKeyMiddleware
         await _next(context);
     }
 
-    private static bool IsExcludedPath(PathString path) =>
-        path.StartsWithSegments("/api/health", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWithSegments("/swagger", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWithSegments("/openapi", StringComparison.OrdinalIgnoreCase);
-
-    private static bool RequiresApiKey(PathString path) =>
-        path.StartsWithSegments("/api/camera/ingest", StringComparison.OrdinalIgnoreCase);
+    private string HeaderName()
+    {
+        var name = _configuration["Security:ApiKeyHeaderName"];
+        return string.IsNullOrWhiteSpace(name) ? "X-Api-Key" : name;
+    }
 
     private static bool ConstantTimeEquals(string expected, string actual)
     {

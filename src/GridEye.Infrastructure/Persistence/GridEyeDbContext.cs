@@ -20,6 +20,7 @@ public class GridEyeDbContext : DbContext
     public DbSet<OccupancyEvent> OccupancyEvents => Set<OccupancyEvent>();
     public DbSet<OccupancySnapshot> OccupancySnapshots => Set<OccupancySnapshot>();
     public DbSet<Alert> Alerts => Set<Alert>();
+    public DbSet<StaffUser> StaffUsers => Set<StaffUser>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -36,6 +37,18 @@ public class GridEyeDbContext : DbContext
         var confidenceConverter = new ValueConverter<double?, decimal?>(
             v => v.HasValue ? Math.Round((decimal)v.Value, 3, MidpointRounding.AwayFromZero) : null,
             v => v.HasValue ? (double)v.Value : null);
+
+        // Table from database/05_identity_schema.sql; unused columns keep their SQL defaults.
+        modelBuilder.Entity<StaffUser>(entity =>
+        {
+            entity.ToTable("AspNetUsers");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasMaxLength(450);
+            entity.Property(e => e.UserName).HasMaxLength(256).IsRequired();
+            entity.Property(e => e.NormalizedUserName).HasMaxLength(256).IsRequired();
+            entity.Property(e => e.FullName).HasMaxLength(150).IsRequired();
+            entity.HasIndex(e => e.NormalizedUserName).IsUnique();
+        });
 
         modelBuilder.Entity<StudyArea>(entity =>
         {

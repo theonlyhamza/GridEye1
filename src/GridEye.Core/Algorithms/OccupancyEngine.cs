@@ -14,8 +14,10 @@ public sealed class OccupancyEngineOptions
     public TimeSpan ItemsLeftBehindConfirmDuration { get; init; } = TimeSpan.FromSeconds(30);
     public TimeSpan LowConfidenceConfirmDuration { get; init; } = TimeSpan.FromSeconds(10);
     public TimeSpan CameraLostTimeout { get; init; } = TimeSpan.FromSeconds(15);
+    /// <summary>How long contradicting frames are tolerated before a pending transition is abandoned.</summary>
+    public TimeSpan MissGraceDuration { get; init; } = TimeSpan.FromSeconds(2.5);
     public double MinPersonConfidence { get; init; } = 0.40;
-    public double MinBagConfidence { get; init; } = 0.40;
+    public double MinBagConfidence { get; init; } = 0.35;
     public double MinSeatOverlapRatio { get; init; } = 0.15;
 }
 
@@ -51,12 +53,14 @@ public sealed class OccupancyEngine
         public DateTimeOffset? PendingSinceUtc { get; set; }
         public string? PendingBagClass { get; set; }
         public double? PendingConfidence { get; set; }
+        public DateTimeOffset? LastSupportedUtc { get; set; }
     }
 
     private sealed class CameraStreamState
     {
         public DateTimeOffset LastValidTimestampUtc { get; set; }
         public long LastFrameNumber { get; set; } = -1;
+        public bool HasFrame { get; set; }
     }
 
     private sealed record SeatFrameEvidence(
@@ -89,7 +93,7 @@ public sealed class OccupancyEngine
             throw new ArgumentException("CameraId is required.", nameof(observation));
 
         // Reject stale or out-of-order frames so old payloads cannot corrupt state timers.
-        if (_cameraStreams.TryGetValue(observation.CameraId, out var streamState))
+        if (_cameraStreams.TryGetValue(observation.CameraId, out var streamState) && streamState.HasFrame)
         {
             if (observation.TimestampUtc < streamState.LastValidTimestampUtc ||
                 (observation.TimestampUtc == streamState.LastValidTimestampUtc && observation.FrameNumber <= streamState.LastFrameNumber))
@@ -101,7 +105,7 @@ public sealed class OccupancyEngine
                 };
             }
         }
-        else
+        else if (streamState is null)
         {
             streamState = new CameraStreamState();
             _cameraStreams[observation.CameraId] = streamState;
@@ -109,6 +113,7 @@ public sealed class OccupancyEngine
 
         streamState.LastValidTimestampUtc = observation.TimestampUtc;
         streamState.LastFrameNumber = observation.FrameNumber;
+        streamState.HasFrame = true;
 
         var cameraSeats = _seatManager.GetSeatsByCamera(observation.CameraId);
         if (cameraSeats.Count == 0)
@@ -129,6 +134,15 @@ public sealed class OccupancyEngine
             var currentStatus = seat.CurrentStatus;
             var desiredStatus = ResolveDesiredStatus(currentStatus, evidence);
 
+            // A short run of contradicting frames (missed or spurious detection) does not restart the timer.
+            if (tracker.PendingTargetStatus is not null &&
+                desiredStatus != tracker.PendingTargetStatus &&
+                observation.TimestampUtc - tracker.LastSupportedUtc!.Value <= _options.MissGraceDuration)
+            {
+                _seatManager.UpdateStatus(seat.SeatId, currentStatus, observation.TimestampUtc);
+                continue;
+            }
+
             if (desiredStatus == currentStatus)
             {
                 // Evidence agrees with current state: reset pending hysteresis timer so transient noise cannot accumulate.
@@ -141,11 +155,13 @@ public sealed class OccupancyEngine
             {
                 tracker.PendingTargetStatus = desiredStatus;
                 tracker.PendingSinceUtc = observation.TimestampUtc;
+                tracker.LastSupportedUtc = observation.TimestampUtc;
                 tracker.PendingBagClass = evidence.TopBagClass;
                 tracker.PendingConfidence = SelectConfidence(desiredStatus, evidence);
                 continue;
             }
 
+            tracker.LastSupportedUtc = observation.TimestampUtc;
             if (evidence.TopBagClass is not null)
                 tracker.PendingBagClass = evidence.TopBagClass;
 
@@ -194,6 +210,58 @@ public sealed class OccupancyEngine
     /// Transitions seats to <see cref="SeatStatus.Unknown"/> if their camera has stopped sending
     /// valid observations for longer than <see cref="OccupancyEngineOptions.CameraLostTimeout"/>.
     /// </summary>
+    public TimeSpan CameraLostTimeout => _options.CameraLostTimeout;
+
+    /// <summary>
+    /// Starts the lost-camera clock for a camera that has not sent a frame since startup,
+    /// so that statuses restored from the database cannot stay stale forever.
+    /// </summary>
+    public void TrackCamera(string cameraId, DateTimeOffset nowUtc)
+    {
+        if (!_cameraStreams.ContainsKey(cameraId))
+            _cameraStreams[cameraId] = new CameraStreamState { LastValidTimestampUtc = nowUtc };
+    }
+
+    /// <summary>
+    /// Captures the state for one camera (or all cameras) and returns an action that restores it.
+    /// Used to roll back when persisting the results fails.
+    /// </summary>
+    public Action CreateCheckpoint(string? cameraId = null)
+    {
+        var cameraIds = cameraId is null ? _cameraStreams.Keys.ToList() : new List<string> { cameraId };
+        var streams = cameraIds.Select(id => (Id: id, State: _cameraStreams.TryGetValue(id, out var s)
+            ? new CameraStreamState { LastValidTimestampUtc = s.LastValidTimestampUtc, LastFrameNumber = s.LastFrameNumber, HasFrame = s.HasFrame }
+            : null)).ToList();
+
+        var seats = cameraIds.SelectMany(_seatManager.GetSeatsByCamera).Select(seat =>
+        {
+            var t = GetOrCreateTracker(seat.SeatId);
+            return (seat, seat.CurrentStatus, seat.StatusChangedAtUtc, seat.LastUpdatedUtc,
+                t.PendingTargetStatus, t.PendingSinceUtc, t.PendingBagClass, t.PendingConfidence, t.LastSupportedUtc);
+        }).ToList();
+
+        return () =>
+        {
+            foreach (var (id, state) in streams)
+            {
+                if (state is null) _cameraStreams.Remove(id);
+                else _cameraStreams[id] = state;
+            }
+
+            foreach (var s in seats)
+            {
+                _seatManager.UpdateStatus(s.seat.SeatId, s.CurrentStatus, s.LastUpdatedUtc);
+                s.seat.StatusChangedAtUtc = s.StatusChangedAtUtc;
+                var t = GetOrCreateTracker(s.seat.SeatId);
+                t.PendingTargetStatus = s.PendingTargetStatus;
+                t.PendingSinceUtc = s.PendingSinceUtc;
+                t.PendingBagClass = s.PendingBagClass;
+                t.PendingConfidence = s.PendingConfidence;
+                t.LastSupportedUtc = s.LastSupportedUtc;
+            }
+        };
+    }
+
     public OccupancyEvaluationResult EvaluateCameraTimeouts(DateTimeOffset currentUtc)
     {
         var transitions = new List<OccupancyEvent>();
@@ -340,9 +408,8 @@ public sealed class OccupancyEngine
 
         if (evidence.HasValidBag)
         {
-            return currentStatus is SeatStatus.Occupied or SeatStatus.ItemsLeftBehind
-                ? SeatStatus.ItemsLeftBehind
-                : currentStatus;
+            // A bag with nobody there is unattended, whatever the seat showed before.
+            return SeatStatus.ItemsLeftBehind;
         }
 
         return SeatStatus.Free;
@@ -425,7 +492,7 @@ public sealed class OccupancyEngine
         {
             SeatStatus.Occupied => $"Person confirmed on seat for {duration.TotalSeconds:0.#}s ({from} -> {to}).",
             SeatStatus.Free => $"No person or bag detected for {duration.TotalSeconds:0.#}s ({from} -> {to}).",
-            SeatStatus.ItemsLeftBehind => $"Person departed; {(bagClass ?? "bag")} remained for {duration.TotalSeconds:0.#}s.",
+            SeatStatus.ItemsLeftBehind => $"Unattended {(bagClass ?? "bag")} with no person for {duration.TotalSeconds:0.#}s.",
             SeatStatus.Unknown => $"Sustained low-confidence detections for {duration.TotalSeconds:0.#}s.",
             _ => $"State changed from {from} to {to}."
         };
@@ -446,6 +513,7 @@ public sealed class OccupancyEngine
         tracker.PendingSinceUtc = null;
         tracker.PendingBagClass = null;
         tracker.PendingConfidence = null;
+        tracker.LastSupportedUtc = null;
     }
 
     private static void ValidateOptions(OccupancyEngineOptions options)

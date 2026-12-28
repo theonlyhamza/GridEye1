@@ -4,93 +4,71 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>GridEye — Library Seat Monitoring Dashboard</title>
-  <link rel="stylesheet" href="css/variables.css">
-  <link rel="stylesheet" href="css/layout.css">
-  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/dashboard.css">
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand-group">
         <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24">
-            <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"></path>
-            <circle cx="12" cy="12" r="3"></circle>
-          </svg>
+          <svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"></path><circle cx="12" cy="12" r="3"></circle></svg>
         </div>
         <div>
           <h1 class="brand-title">GridEye Library Monitor</h1>
-          <p class="brand-subtitle">Privacy-first occupancy analytics &amp; unattended-item triage</p>
+          <p class="brand-subtitle">Live seat occupancy &amp; unattended-item alerts</p>
         </div>
       </div>
 
       <div class="topbar-controls">
-        <label class="filter-field" for="studyAreaSelect">
+        <label class="filter-field" for="areaSelect">
           <span>Study Area</span>
-          <select id="studyAreaSelect" class="filter-select" aria-label="Filter by study area">
-            <option value="all">All Areas</option>
+          <select id="areaSelect" class="filter-select" aria-label="Select study area">
+            <option value="all">All Cameras (split screen)</option>
+            <option value="MAIN_HALL">Library Main Hall</option>
+            <option value="CONF_ROOM">Conference Room</option>
           </select>
         </label>
-
-        <label class="filter-field" for="cameraSelect">
-          <span>Camera</span>
-          <select id="cameraSelect" class="filter-select" aria-label="Filter by camera">
-            <option value="all">All Cameras</option>
-          </select>
-        </label>
-
-        <div class="status-pill" aria-live="polite">
-          <span id="healthDot" class="status-dot"></span>
-          <span id="healthText">Checking API…</span>
-        </div>
-
-        <div class="status-pill">
-          <span id="cameraDot" class="status-dot"></span>
-          <span id="cameraStatusText">Camera: --</span>
-        </div>
+        <div id="cameraStatusList" class="camera-status-list" aria-live="polite"></div>
+        <span id="userName" class="user-name"></span>
+        <button id="logoutBtn" type="button" class="btn btn-ghost">Sign out</button>
       </div>
     </header>
 
     <div id="offlineBanner" class="offline-banner hidden" role="alert">
-      <span id="offlineMessage">Connection to GridEye API lost. Retrying automatically…</span>
+      <span id="offlineMessage">Cannot reach the GridEye server. Retrying…</span>
       <span class="num" id="lastSyncText">Last sync: --</span>
     </div>
 
-    <section class="kpi-grid" aria-label="Live Seat Occupancy Summary">
+    <section class="kpi-grid" aria-label="Seat summary">
       <article class="kpi-card">
         <span class="kpi-label">Total Seats</span>
         <strong id="kpiTotal" class="kpi-value num">--</strong>
-        <span id="kpiAreaMeta" class="kpi-meta">Calibrated seats</span>
+        <span id="kpiAreaMeta" class="kpi-meta">--</span>
       </article>
-
       <article class="kpi-card kpi-free">
         <span class="kpi-label">Free</span>
         <strong id="kpiFree" class="kpi-value num">--</strong>
         <span class="kpi-meta">Available now</span>
       </article>
-
       <article class="kpi-card kpi-occupied">
         <span class="kpi-label">Occupied</span>
         <strong id="kpiOccupied" class="kpi-value num">--</strong>
-        <span id="kpiOccupancyPct" class="kpi-meta">-- utilization</span>
+        <span id="kpiOccupancyPct" class="kpi-meta">--</span>
       </article>
-
       <article class="kpi-card kpi-items">
-        <span class="kpi-label">Possible Unattended</span>
+        <span class="kpi-label">Items Left Behind</span>
         <strong id="kpiItems" class="kpi-value num">--</strong>
-        <span class="kpi-meta">Staff verification needed</span>
+        <span class="kpi-meta">Staff check needed</span>
       </article>
-
       <article class="kpi-card kpi-unknown">
         <span class="kpi-label">Unknown</span>
         <strong id="kpiUnknown" class="kpi-value num">--</strong>
         <span class="kpi-meta">Low confidence / offline</span>
       </article>
-
       <article class="kpi-card kpi-window">
-        <span class="kpi-label">5-Min Window</span>
+        <span class="kpi-label">5-Min Average</span>
         <strong id="kpiWindowAvg" class="kpi-value num">--</strong>
-        <span id="kpiWindowMax" class="kpi-meta">Peak: -- · Samples: --</span>
+        <span id="kpiWindowMax" class="kpi-meta">--</span>
       </article>
     </section>
 
@@ -98,115 +76,70 @@
       <section class="panel" aria-labelledby="seatMapHeading">
         <div class="panel-header">
           <div>
-            <h2 id="seatMapHeading" class="panel-title">Live Interactive Seat Map</h2>
-            <p id="seatMapMeta" class="panel-subtitle">Click any calibrated seat rectangle to inspect its occupancy audit trail.</p>
+            <h2 id="seatMapHeading" class="panel-title">Live Seat Map</h2>
+            <p id="seatMapMeta" class="panel-subtitle">--</p>
           </div>
-
           <div class="legend" aria-label="Seat status legend">
             <span class="legend-item"><span class="legend-swatch swatch-free"></span>Free</span>
             <span class="legend-item"><span class="legend-swatch swatch-occupied"></span>Occupied</span>
-            <span class="legend-item"><span class="legend-swatch swatch-items"></span>Items Left Behind</span>
+            <span class="legend-item"><span class="legend-swatch swatch-items"></span>Items Left</span>
             <span class="legend-item"><span class="legend-swatch swatch-unknown"></span>Unknown</span>
           </div>
         </div>
-
-        <div class="seat-map-stage">
-          <svg id="seatMapSvg" class="seat-map-svg" viewBox="0 0 640 480" role="img" aria-label="2D library seat layout"></svg>
-        </div>
-
-        <div id="seatChipStrip" class="seat-chip-strip" aria-label="Quick seat inspection buttons"></div>
+        <div id="cameraMaps" class="camera-maps"></div>
       </section>
 
       <aside class="panel" aria-labelledby="alertsHeading">
         <div class="panel-header">
           <div>
-            <h2 id="alertsHeading" class="panel-title">Staff Alert Triage</h2>
-            <p class="panel-subtitle">Ordered by highest severity, then oldest timestamp</p>
+            <h2 id="alertsHeading" class="panel-title">Alerts</h2>
+            <p class="panel-subtitle">Items left behind on seats</p>
           </div>
-          <span id="alertCountBadge" class="badge badge-unknown num">0 Open</span>
+          <span id="alertCountBadge" class="badge badge-free num">0 Open</span>
         </div>
-
-        <p class="ethics-note">
-          <strong>Privacy &amp; Ethics:</strong> No facial recognition is used and tracking IDs are temporary.
-          Alerts indicate a <em>possible unattended item</em> and require staff verification.
-        </p>
-
-        <label class="staff-bar" for="staffIdInput">
-          <span>Staff Operator ID (for Verify / Dismiss audit log)</span>
-          <input id="staffIdInput" class="text-input" type="text" placeholder="e.g. staff.librarian1" autocomplete="username">
-        </label>
-
         <div id="alertFeedback" class="toast-msg hidden" role="status"></div>
         <div id="alertsContainer" class="alerts-list" aria-live="polite"></div>
       </aside>
     </main>
 
-    <section class="charts-grid" aria-label="Historical Occupancy Analytics">
+    <section class="charts-grid" aria-label="Occupancy analytics">
       <article class="panel">
         <div class="panel-header">
-          <div>
-            <h2 class="panel-title">Hourly Occupancy Profile (24h)</h2>
-            <p class="panel-subtitle">Peak vs. quiet study hours (UTC)</p>
-          </div>
+          <div><h2 class="panel-title">Hourly Occupancy (24h)</h2><p class="panel-subtitle">Busy vs. quiet hours (local time)</p></div>
           <div id="peakQuietBadges" class="chart-badges"></div>
         </div>
-        <div class="chart-wrap">
-          <canvas id="hourlyChart" aria-label="24-hour occupancy bar chart"></canvas>
-        </div>
+        <div class="chart-wrap"><canvas id="hourlyChart" aria-label="Hourly occupancy chart"></canvas></div>
       </article>
-
       <article class="panel">
         <div class="panel-header">
-          <div>
-            <h2 class="panel-title">7-Day Daily Usage Trend</h2>
-            <p class="panel-subtitle">Average &amp; peak occupancy per day</p>
-          </div>
+          <div><h2 class="panel-title">7-Day Usage</h2><p class="panel-subtitle">Average &amp; peak occupancy per day</p></div>
         </div>
-        <div class="chart-wrap">
-          <canvas id="dailyChart" aria-label="7-day occupancy trend line chart"></canvas>
-        </div>
+        <div class="chart-wrap"><canvas id="dailyChart" aria-label="Daily usage chart"></canvas></div>
       </article>
-
       <article class="panel">
         <div class="panel-header">
-          <div>
-            <h2 class="panel-title">Recent Occupancy Timeline</h2>
-            <p class="panel-subtitle">Occupied vs. Free vs. Unattended snapshots</p>
-          </div>
+          <div><h2 class="panel-title">Last 30 Minutes</h2><p class="panel-subtitle">Occupied seats per camera</p></div>
         </div>
-        <div class="chart-wrap">
-          <canvas id="timelineChart" aria-label="Recent occupancy timeline chart"></canvas>
-        </div>
+        <div class="chart-wrap"><canvas id="timelineChart" aria-label="Recent occupancy chart"></canvas></div>
       </article>
     </section>
 
-    <footer class="app-footer">
-      GridEye Library Seat Monitoring System · Live telemetry &amp; append-only SQL Server audit history
-    </footer>
+    <footer class="app-footer">GridEye Library Seat Monitoring System</footer>
   </div>
 
   <div id="seatDrawerBackdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
     <div class="drawer-panel">
       <div class="drawer-header">
-        <div>
-          <h2 id="drawerTitle" class="panel-title">Seat Details</h2>
-          <p id="drawerSubtitle" class="panel-subtitle">--</p>
-        </div>
-        <button id="closeDrawerBtn" class="btn btn-ghost" type="button" aria-label="Close seat details">Close</button>
+        <div><h2 id="drawerTitle" class="panel-title">Seat Details</h2><p id="drawerSubtitle" class="panel-subtitle">--</p></div>
+        <button id="closeDrawerBtn" class="btn btn-ghost" type="button">Close</button>
       </div>
-
       <div id="drawerMeta" class="drawer-meta-grid"></div>
-
-      <div>
-        <h3 class="panel-title">Recent Occupancy Audit Trail</h3>
-        <p class="panel-subtitle">Immutable transition history from OccupancyEvents</p>
-      </div>
-
+      <div><h3 class="panel-title">Recent History</h3><p class="panel-subtitle">Status changes for this seat</p></div>
       <ul id="drawerHistoryList" class="timeline-list"></ul>
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

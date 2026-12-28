@@ -15,6 +15,10 @@ Execute scripts in order in SSMS or via `sqlcmd` from the repository root:
 sqlcmd -S localhost -E -C -i database\01_schema.sql
 sqlcmd -S localhost -E -C -i database\02_seed.sql
 sqlcmd -S localhost -E -C -i database\03_tests.sql
+# Required: staff accounts for sign-in
+sqlcmd -S localhost -E -C -i database\05_identity_schema.sql
+# Second camera (skip if you only use one):
+sqlcmd -S localhost -E -C -i database\07_second_camera.sql
 # Optional multi-day telemetry for dashboard charts:
 sqlcmd -S localhost -E -C -i database\04_demo_data.sql
 ```
@@ -24,7 +28,7 @@ Expected verification output from `03_tests.sql`: `15 PASSED, 0 FAILED.`
 ---
 
 ## 2. Backend API (`src/GridEye.Api/`)
-1. Configure local API key outside Git using `appsettings.Development.json` (gitignored; see `src/GridEye.Api/appsettings.Development.example.json`) or environment variable `GRIDEYE_API_KEY`.
+1. Set `Security:IngestionApiKey` (used by the camera service and calibration) outside Git, or the environment variable `GRIDEYE_API_KEY`.
 2. Run unit and integration tests:
    ```powershell
    dotnet test GridEye.slnx
@@ -37,6 +41,19 @@ Expected verification output from `03_tests.sql`: `15 PASSED, 0 FAILED.`
    - Dashboard: `http://localhost:5110/`
    - Swagger UI: `http://localhost:5110/swagger`
    - Health Check: `http://localhost:5110/api/health`
+
+---
+
+### Staff accounts
+Usernames are issued by the university. There is no self-registration; an administrator creates accounts on the server:
+```powershell
+dotnet run --project src\GridEye.Api -- create-user <username> "<full name>"
+dotnet run --project src\GridEye.Api -- import-users staff.csv     # lines of: username,full name
+dotnet run --project src\GridEye.Api -- reset-password <username>
+dotnet run --project src\GridEye.Api -- disable-user <username>    # or enable-user
+```
+Each new or reset account gets a temporary password, shown once. It must be changed at first sign-in (10+ characters).
+Five wrong passwords lock the account for 15 minutes. Use HTTPS if the dashboard is opened from another computer.
 
 ---
 
@@ -59,6 +76,7 @@ Expected verification output from `03_tests.sql`: `15 PASSED, 0 FAILED.`
 4. Calibrate seat rectangles (drag boxes, `S` to save, `--push` to sync to API):
    ```powershell
    python tools\calibrate_seats.py --push
+   python tools\calibrate_seats.py --camera 2 --push
    ```
 5. Check network & API key connectivity:
    ```powershell

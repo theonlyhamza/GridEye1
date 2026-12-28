@@ -12,8 +12,12 @@ public class AnalyticsController : ControllerBase
     private readonly IUnitOfWork _unitOfWork;
     private readonly OccupancyCoordinator _coordinator;
 
-    public AnalyticsController(IUnitOfWork unitOfWork, OccupancyCoordinator coordinator)
+    private readonly TimeZoneInfo _timeZone;
+
+    public AnalyticsController(IUnitOfWork unitOfWork, OccupancyCoordinator coordinator, IConfiguration configuration)
     {
+        var zoneId = configuration["Analytics:TimeZone"];
+        _timeZone = string.IsNullOrWhiteSpace(zoneId) ? TimeZoneInfo.Utc : TimeZoneInfo.FindSystemTimeZoneById(zoneId);
         _unitOfWork = unitOfWork;
         _coordinator = coordinator;
     }
@@ -31,7 +35,7 @@ public class AnalyticsController : ControllerBase
         var start = end.AddDays(-clampedDays);
 
         var snapshots = await _unitOfWork.OccupancySnapshots.GetByDateRangeAsync(start, end, studyAreaId, cancellationToken);
-        var hourly = UsageAnalytics.AggregateSnapshotsByHour(snapshots);
+        var hourly = UsageAnalytics.AggregateSnapshotsByHour(snapshots, _timeZone);
 
         return Ok(new
         {
@@ -55,7 +59,7 @@ public class AnalyticsController : ControllerBase
 
         var snapshots = await _unitOfWork.OccupancySnapshots.GetByDateRangeAsync(start, end, studyAreaId, cancellationToken);
         var daily = snapshots
-            .GroupBy(s => DateOnly.FromDateTime(s.RecordedAtUtc.UtcDateTime))
+            .GroupBy(s => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(s.RecordedAtUtc, _timeZone).DateTime))
             .OrderBy(g => g.Key)
             .Select(g => new
             {

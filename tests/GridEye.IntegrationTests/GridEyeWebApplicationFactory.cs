@@ -1,3 +1,5 @@
+using System.Net.Http.Json;
+using GridEye.Api.Auth;
 using GridEye.Core.Enums;
 using GridEye.Core.Models;
 using GridEye.Infrastructure.Persistence;
@@ -20,6 +22,27 @@ public sealed class GridEyeWebApplicationFactory : WebApplicationFactory<Program
     public GridEyeWebApplicationFactory(Dictionary<string, string?>? configOverrides = null)
     {
         _overrides = configOverrides ?? new Dictionary<string, string?>();
+    }
+
+    public const string StaffUser = "lib.staff01";
+    public const string StaffPassword = "Library-Test-Password-1";
+
+    public async Task<string> CreateAccountAsync(string userName = StaffUser)
+    {
+        using var scope = Services.CreateScope();
+        var accounts = scope.ServiceProvider.GetRequiredService<StaffAccounts>();
+        return (await accounts.CreateAsync(userName, "Test Librarian"))!;
+    }
+
+    /// <summary>A client that has signed in and replaced the temporary password.</summary>
+    public async Task<HttpClient> CreateStaffClientAsync()
+    {
+        var temporary = await CreateAccountAsync();
+        var client = CreateClient();
+        (await client.PostAsJsonAsync("/api/auth/login", new { userName = StaffUser, password = temporary })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync("/api/auth/change-password",
+            new { currentPassword = temporary, newPassword = StaffPassword })).EnsureSuccessStatusCode();
+        return client;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)

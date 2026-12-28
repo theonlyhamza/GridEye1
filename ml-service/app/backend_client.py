@@ -90,7 +90,7 @@ class BackendClient:
 
     def fetch_seats(self, camera_id: Optional[str] = None) -> List[SeatRegion]:
         """Fetch calibrated seats from GET /api/seats."""
-        resp = self._session.get(self.seats_url, timeout=self.timeout_seconds)
+        resp = self._session.get(self.seats_url, headers=self._auth_headers(), timeout=self.timeout_seconds)
         resp.raise_for_status()
         data = resp.json()
         raw_seats = data.get("seats", []) if isinstance(data, dict) else data

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GridEye — Sign in</title>
+  <link rel="stylesheet" href="css/dashboard.css">
+</head>
+<body>
+  <form id="loginForm" class="login-card">
+    <h1 class="brand-title">GridEye staff sign-in</h1>
+    <label>University username
+      <input id="userName" class="text-input" autocomplete="username" required maxlength="256">
+    </label>
+    <label>Password
+      <input id="password" class="text-input" type="password" autocomplete="current-password" required maxlength="128">
+    </label>
+    <button class="btn btn-verify" type="submit">Sign in</button>
+    <p id="loginError" class="login-error" role="alert"></p>
+  </form>
+
+  <form id="passwordForm" class="login-card hidden">
+    <h1 class="brand-title">Choose a new password</h1>
+    <label>Temporary password
+      <input id="currentPassword" class="text-input" type="password" autocomplete="current-password" required maxlength="128">
+    </label>
+    <label>New password (at least 10 characters)
+      <input id="newPassword" class="text-input" type="password" autocomplete="new-password" required minlength="10" maxlength="128">
+    </label>
+    <label>Repeat new password
+      <input id="repeatPassword" class="text-input" type="password" autocomplete="new-password" required minlength="10" maxlength="128">
+    </label>
+    <button class="btn btn-verify" type="submit">Save password</button>
+    <p id="passwordError" class="login-error" role="alert"></p>
+  </form>
+
+  <script type="module" src="js/login.js"></script>
+</body>
+</html>

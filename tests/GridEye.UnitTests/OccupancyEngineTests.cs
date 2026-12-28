@@ -203,4 +203,81 @@ public class OccupancyEngineTests
         Assert.True(stale.IgnoredAsStale);
         Assert.Empty(stale.Transitions);
     }
+
+    // One observation per second, like the camera service.
+    private static (SeatStatus Status, int Alerts) Simulate(
+        SeatStatus start, int seconds, Func<int, (double? Person, double? Bag)> frame)
+    {
+        var manager = TestFixtures.CreateManagerWithDefaultSeats(start);
+        var engine = new OccupancyEngine(manager);
+        int alerts = 0;
+        for (int i = 0; i < seconds; i++)
+        {
+            var (person, bag) = frame(i);
+            var result = engine.ProcessObservation(TestFixtures.CreateObservation(
+                TestFixtures.BaseTimeUtc.AddSeconds(i), i,
+                people: person is null ? [] : [new ObservedPerson { Confidence = person.Value, SeatId = "A1" }],
+                objects: bag is null ? [] : [new ObservedObject { ClassName = "backpack", Confidence = bag.Value, SeatId = "A1" }]));
+            alerts += result.RaisedAlerts.Count;
+        }
+        return (manager.GetAllSeats()["A1"], alerts);
+    }
+
+    [Theory]
+    [InlineData(SeatStatus.Occupied)]
+    [InlineData(SeatStatus.Unknown)]
+    [InlineData(SeatStatus.Free)]
+    public void UnattendedBag_RaisesOneAlert_FromAnyStartingState(SeatStatus start)
+    {
+        var (status, alerts) = Simulate(start, 120, _ => (null, 0.8));
+        Assert.Equal(SeatStatus.ItemsLeftBehind, status);
+        Assert.Equal(1, alerts);
+    }
+
+    [Fact]
+    public void OccasionalMissedDetection_DoesNotPreventAlert()
+    {
+        var (status, alerts) = Simulate(SeatStatus.Occupied, 120, i => (null, i % 20 == 19 ? null : 0.8));
+        Assert.Equal(SeatStatus.ItemsLeftBehind, status);
+        Assert.Equal(1, alerts);
+    }
+
+    [Fact]
+    public void BagAtPythonThreshold_IsAccepted()
+    {
+        Assert.Equal(SeatStatus.ItemsLeftBehind, Simulate(SeatStatus.Occupied, 120, _ => (null, 0.37)).Status);
+    }
+
+    [Fact]
+    public void FlickeringPersonDetection_StillMarksSeatOccupied()
+    {
+        Assert.Equal(SeatStatus.Occupied, Simulate(SeatStatus.Free, 60, i => (i % 5 == 4 ? null : 0.9, null)).Status);
+    }
+
+    [Fact]
+    public void RestoredSeats_BecomeUnknown_WhenCameraNeverReconnects()
+    {
+        var manager = TestFixtures.CreateManagerWithDefaultSeats(SeatStatus.Occupied);
+        var engine = new OccupancyEngine(manager);
+        engine.TrackCamera("CAM01", TestFixtures.BaseTimeUtc);
+        var result = engine.EvaluateCameraTimeouts(TestFixtures.BaseTimeUtc.AddSeconds(16));
+        Assert.Equal(3, result.Counts.Unknown);
+    }
+
+    [Fact]
+    public void Checkpoint_RestoresSeatStateAfterFailedSave()
+    {
+        var manager = TestFixtures.CreateManagerWithDefaultSeats(SeatStatus.Free);
+        var engine = new OccupancyEngine(manager);
+        var person = new ObservedPerson { Confidence = 0.9, SeatId = "A1" };
+        engine.ProcessObservation(TestFixtures.CreateObservation(TestFixtures.BaseTimeUtc, 1, people: [person]));
+        var rollback = engine.CreateCheckpoint("CAM01");
+        var next = TestFixtures.CreateObservation(TestFixtures.BaseTimeUtc.AddSeconds(5), 2, people: [person]);
+        Assert.Single(engine.ProcessObservation(next).Transitions);
+
+        rollback();
+
+        Assert.Equal(SeatStatus.Free, manager.GetAllSeats()["A1"]);
+        Assert.Single(engine.ProcessObservation(next).Transitions); // same frame can be retried
+    }
 }

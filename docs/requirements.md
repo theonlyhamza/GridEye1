@@ -46,7 +46,7 @@ GridEye monitors study-area seat availability using a phone camera (DroidCam) co
 | **FR11** | Allow staff to verify or dismiss alerts with operator ID and notes. | `POST /api/alerts/{id}/verify`, `POST /api/alerts/{id}/dismiss` | Core |
 | **FR12** | Email staff when an alert is verified. | Planned notification extension on `AlertsController` | Later Stage |
 | **FR13** | Support multiple cameras and study areas. | `StudyAreas`, `Cameras`, UI area/camera dropdown filters | Core / Multi-Cam |
-| **FR14** | Staff authentication/login for alert management pages. | Planned ASP.NET Core Identity / Cookie auth | Later Stage |
+| **FR14** | Staff authentication/login for alert management pages. | Cookie sign-in, hashed passwords, lockout (`AuthController`, `StaffAccounts`) | Core |
 
 ---
 

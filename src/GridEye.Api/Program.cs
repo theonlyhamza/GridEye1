@@ -1,3 +1,5 @@
+using GridEye.Api.Auth;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using GridEye.Api.Middleware;
@@ -34,14 +36,29 @@ builder.Services.AddSingleton(sp =>
         ItemsLeftBehindConfirmDuration = TimeSpan.FromSeconds(config.GetValue<int?>("Occupancy:ItemsLeftBehindConfirmSeconds") ?? 30),
         LowConfidenceConfirmDuration = TimeSpan.FromSeconds(config.GetValue<int?>("Occupancy:LowConfidenceConfirmSeconds") ?? 10),
         CameraLostTimeout = TimeSpan.FromSeconds(config.GetValue<int?>("Occupancy:CameraLostTimeoutSeconds") ?? 15),
+        MissGraceDuration = TimeSpan.FromSeconds(config.GetValue<double?>("Occupancy:MissGraceSeconds") ?? 2.5),
         MinPersonConfidence = config.GetValue<double?>("Occupancy:MinPersonConfidence") ?? 0.40,
-        MinBagConfidence = config.GetValue<double?>("Occupancy:MinBagConfidence") ?? 0.40,
+        MinBagConfidence = config.GetValue<double?>("Occupancy:MinBagConfidence") ?? 0.35,
         MinSeatOverlapRatio = config.GetValue<double?>("Occupancy:MinSeatOverlapRatio") ?? 0.15
     };
 });
 builder.Services.AddSingleton<OccupancyEngine>();
 builder.Services.AddSingleton(_ => new SlidingWindowStats(TimeSpan.FromMinutes(5)));
 builder.Services.AddSingleton<AlertTriageQueue>();
+
+// Staff sign-in (cookie session)
+builder.Services.AddScoped<StaffAccounts>();
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options =>
+    {
+        options.Cookie.Name = "GridEye.Session";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Strict;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        options.ExpireTimeSpan = TimeSpan.FromHours(8);
+        options.SlidingExpiration = false; // the dashboard polls constantly, so sliding would never expire
+        options.Events.OnValidatePrincipal = StaffAccounts.ValidateSessionAsync;
+    });
 
 // Application services & background snapshot/timeout worker
 builder.Services.AddSingleton<CameraSnapshotStore>();
@@ -60,10 +77,14 @@ builder.Services.AddRateLimiter(options =>
         {
             Status = StatusCodes.Status429TooManyRequests,
             Title = "Too Many Requests",
-            Detail = "Ingestion rate limit exceeded. Retry with exponential backoff.",
+            Detail = "Rate limit exceeded. Wait a moment and try again.",
             Instance = context.HttpContext.Request.Path
         }, cancellationToken);
     };
+
+    options.AddPolicy("login", httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        factory: _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 
     options.AddPolicy("ingestion", httpContext =>
     {
@@ -85,6 +106,9 @@ builder.Services.AddRateLimiter(options =>
 
 var app = builder.Build();
 
+if (UserCommands.IsCommand(args))
+    return await UserCommands.RunAsync(app.Services, args);
+
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseMiddleware<ExceptionHandlingMiddleware>();
 
@@ -103,10 +127,12 @@ if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"
 }
 
 app.UseRateLimiter();
+app.UseAuthentication();
 app.UseMiddleware<ApiKeyMiddleware>();
 
 app.MapControllers();
 
 app.Run();
+return 0;
 
 public partial class Program { }

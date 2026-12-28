@@ -1,298 +1,94 @@
-/**
- * Proportional 2D live seat map SVG renderer and seat audit drawer.
- */
-
+/** Seat map rendering: one SVG per camera, so seats from different cameras never overlap. */
 const SVG_NS = "http://www.w3.org/2000/svg";
+const STATUS = {
+  Free:            { cls: "seat-free",    label: "Free" },
+  Occupied:        { cls: "seat-occupied", label: "Occupied" },
+  ItemsLeftBehind: { cls: "seat-items",   label: "Items left" },
+  Unknown:         { cls: "seat-unknown", label: "Unknown" }
+};
 
-export function normalizeStatusKey(status) {
-  return String(status || "Unknown").toLowerCase();
+export function statusInfo(status) { return STATUS[status] || STATUS.Unknown; }
+
+export function formatDuration(fromIso) {
+  if (!fromIso) return "";
+  const sec = Math.max(0, Math.floor((Date.now() - new Date(fromIso).getTime()) / 1000));
+  if (sec < 60) return `${sec}s`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
+  return `${Math.floor(sec / 86400)}d`;
 }
 
-export function formatStatusLabel(status) {
-  switch (status) {
-    case "ItemsLeftBehind":
-      return "Items Left";
-    case "Occupied":
-      return "Occupied";
-    case "Free":
-      return "Free";
-    default:
-      return "Unknown";
-  }
+export function formatDateParts(iso) {
+  if (!iso) return { time: "--", day: "--", date: "--" };
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return { time: "--", day: "--", date: "--" };
+  return {
+    time: d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }),
+    day: d.toLocaleDateString([], { weekday: "long" }),
+    date: d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })
+  };
 }
 
-export function statusBadgeClass(status) {
-  switch (status) {
-    case "Free":
-      return "badge-free";
-    case "Occupied":
-      return "badge-occupied";
-    case "ItemsLeftBehind":
-      return "badge-items";
-    default:
-      return "badge-unknown";
-  }
-}
-
-export function formatDurationSince(isoUtc) {
-  if (!isoUtc) return "--";
-  const changedMs = Date.parse(isoUtc);
-  if (Number.isNaN(changedMs)) return "--";
-  const diffSec = Math.max(0, Math.floor((Date.now() - changedMs) / 1000));
-  if (diffSec < 60) return `${diffSec}s`;
-  const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return `${hours}h ${remMins}m`;
-}
-
-export function formatLocalTime(isoUtc) {
-  if (!isoUtc) return "--";
-  const d = new Date(isoUtc);
-  return Number.isNaN(d.getTime()) ? String(isoUtc) : d.toLocaleString();
-}
-
-function createSvgElement(tag, attrs = {}) {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    el.setAttribute(k, String(v));
-  }
+function svgEl(name, attrs = {}, text) {
+  const el = document.createElementNS(SVG_NS, name);
+  Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+  if (text !== undefined) el.textContent = text;
   return el;
 }
 
-export function renderSeatMap({
-  svgEl,
-  chipStripEl,
-  metaEl,
-  seats,
-  selectedCamera,
-  latestFrame,
-  onSeatSelect,
-}) {
-  const frameWidth = selectedCamera?.frameWidth > 0 ? selectedCamera.frameWidth : 640;
-  const frameHeight = selectedCamera?.frameHeight > 0 ? selectedCamera.frameHeight : 480;
-
-  svgEl.setAttribute("viewBox", `0 0 ${frameWidth} ${frameHeight}`);
-  svgEl.replaceChildren();
-  chipStripEl.replaceChildren();
-
-  if (metaEl) {
-    const camName = selectedCamera ? `${selectedCamera.cameraId} (${frameWidth}x${frameHeight})` : `All Cameras (${frameWidth}x${frameHeight})`;
-    metaEl.textContent = `${camName} · Click any seat rectangle to inspect its occupancy audit trail.`;
-  }
+export function renderSeatMap({ svgEl: svg, seats, width = 640, height = 480, onSeatSelect }) {
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.replaceChildren();
+  svg.appendChild(svgEl("rect", { x: 0, y: 0, width, height, class: "map-bg" }));
 
   if (!seats.length) {
-    const emptyText = createSvgElement("text", {
-      x: frameWidth / 2,
-      y: frameHeight / 2,
-      "text-anchor": "middle",
-      fill: "#94a3b8",
-      "font-size": 16,
-    });
-    emptyText.textContent = "No calibrated seats found for the selected filter.";
-    svgEl.appendChild(emptyText);
+    svg.appendChild(svgEl("text", { x: width / 2, y: height / 2, "text-anchor": "middle", class: "seat-sub" }, "No seats calibrated for this camera"));
     return;
   }
 
-  seats.forEach((seat) => {
-    const stateKey = normalizeStatusKey(seat.currentStatus);
-    const stateLabel = formatStatusLabel(seat.currentStatus);
-    const duration = formatDurationSince(seat.statusChangedAtUtc);
-
-    const group = createSvgElement("g", {
-      class: "seat-group",
-      tabindex: "0",
-      role: "button",
-      "aria-label": `${seat.seatId}: ${stateLabel} for ${duration}`,
-    });
-
-    const rect = createSvgElement("rect", {
-      class: `seat-rect state-${stateKey}`,
-      x: seat.rectX,
-      y: seat.rectY,
-      width: seat.rectWidth,
-      height: seat.rectHeight,
-    });
-
-    const centerX = seat.rectX + seat.rectWidth / 2;
-    const centerY = seat.rectY + seat.rectHeight / 2;
-
-    const idText = createSvgElement("text", {
-      class: "seat-label-id",
-      x: centerX,
-      y: centerY - 12,
-      "text-anchor": "middle",
-    });
-    idText.textContent = seat.seatId;
-
-    const stateText = createSvgElement("text", {
-      class: "seat-label-state",
-      x: centerX,
-      y: centerY + 10,
-      "text-anchor": "middle",
-    });
-    stateText.textContent = stateLabel;
-
-    const durationText = createSvgElement("text", {
-      class: "seat-label-duration",
-      x: centerX,
-      y: centerY + 30,
-      "text-anchor": "middle",
-    });
-    durationText.textContent = duration;
-
-    group.append(rect, idText, stateText, durationText);
-    group.addEventListener("click", () => onSeatSelect(seat));
-    group.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        onSeatSelect(seat);
-      }
-    });
-    svgEl.appendChild(group);
-
-    // Quick-inspect chip button
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "seat-chip";
-    chip.addEventListener("click", () => onSeatSelect(seat));
-
-    const chipId = document.createElement("strong");
-    chipId.textContent = seat.seatId;
-
-    const chipBadge = document.createElement("span");
-    chipBadge.className = `badge ${statusBadgeClass(seat.currentStatus)}`;
-    chipBadge.textContent = stateLabel;
-
-    const chipDur = document.createElement("span");
-    chipDur.className = "num";
-    chipDur.textContent = duration;
-
-    chip.append(chipId, chipBadge, chipDur);
-    chipStripEl.appendChild(chip);
+  seats.forEach(seat => {
+    const info = statusInfo(seat.currentStatus);
+    const g = svgEl("g", { class: `seat ${info.cls}`, tabindex: 0, role: "button", "aria-label": `${seat.label || seat.seatId}: ${info.label}` });
+    g.appendChild(svgEl("rect", { x: seat.rectX, y: seat.rectY, width: seat.rectWidth, height: seat.rectHeight, rx: 10 }));
+    const cx = seat.rectX + seat.rectWidth / 2, cy = seat.rectY + seat.rectHeight / 2;
+    const fit = Math.max(11, Math.min(20, seat.rectWidth / 5.5));
+    g.appendChild(svgEl("text", { x: cx, y: cy - fit * 0.5, "text-anchor": "middle", class: "seat-label", style: `font-size:${fit}px` }, seat.label || seat.seatId));
+    g.appendChild(svgEl("text", { x: cx, y: cy + fit * 0.8, "text-anchor": "middle", class: "seat-sub", style: `font-size:${fit * 0.72}px` }, info.label));
+    g.appendChild(svgEl("text", { x: cx, y: cy + fit * 1.9, "text-anchor": "middle", class: "seat-time", style: `font-size:${fit * 0.62}px` }, formatDuration(seat.statusChangedAtUtc)));
+    const open = () => onSeatSelect?.(seat);
+    g.addEventListener("click", open);
+    g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+    svg.appendChild(g);
   });
-
-  // Render subtle dashed overlay boxes from /api/camera/latest if matching active camera
-  if (
-    latestFrame &&
-    (!selectedCamera ||
-      String(latestFrame.cameraId).toLowerCase() === String(selectedCamera.cameraId).toLowerCase())
-  ) {
-    const people = Array.isArray(latestFrame.people) ? latestFrame.people : [];
-    people.forEach((person) => {
-      const box = person.boundingBox;
-      if (!box) return;
-      svgEl.appendChild(
-        createSvgElement("rect", {
-          class: "overlay-person-box",
-          x: box.x,
-          y: box.y,
-          width: box.width,
-          height: box.height,
-        })
-      );
-      const tag = createSvgElement("text", {
-        class: "overlay-tag",
-        x: box.x + 4,
-        y: Math.max(14, box.y - 4),
-      });
-      tag.textContent = person.trackId != null ? `ID:${person.trackId}` : "Person";
-      svgEl.appendChild(tag);
-    });
-
-    const objects = Array.isArray(latestFrame.objects) ? latestFrame.objects : [];
-    objects.forEach((obj) => {
-      const box = obj.boundingBox;
-      if (!box) return;
-      svgEl.appendChild(
-        createSvgElement("rect", {
-          class: "overlay-bag-box",
-          x: box.x,
-          y: box.y,
-          width: box.width,
-          height: box.height,
-        })
-      );
-    });
-  }
 }
 
-export function renderSeatDrawer({
-  backdropEl,
-  titleEl,
-  subtitleEl,
-  metaEl,
-  listEl,
-  seat,
-  events,
-  error = null,
-}) {
-  titleEl.textContent = `${seat.label || seat.seatId} (${seat.seatId})`;
-  subtitleEl.textContent = `Camera ${seat.cameraId} · Study Area #${seat.studyAreaId}`;
-
+export function renderSeatDrawer({ backdropEl, titleEl, subtitleEl, metaEl, listEl, seat, areaName, cameraName, events, error }) {
+  titleEl.textContent = `Seat ${seat.label || seat.seatId}`;
+  subtitleEl.textContent = `${areaName} · ${cameraName}`;
   metaEl.replaceChildren();
-  const metaPairs = [
-    ["Current Status", formatStatusLabel(seat.currentStatus)],
-    ["Time in State", formatDurationSince(seat.statusChangedAtUtc)],
-    ["Bounding Rect", `(${seat.rectX}, ${seat.rectY}) ${seat.rectWidth}x${seat.rectHeight}`],
-    ["Last Updated", formatLocalTime(seat.lastUpdatedUtc)],
-  ];
-
-  metaPairs.forEach(([label, val]) => {
-    const item = document.createElement("div");
-    const lbl = document.createElement("span");
-    lbl.className = "meta-label";
-    lbl.textContent = label;
-    const strong = document.createElement("strong");
-    strong.className = "num";
-    strong.textContent = val;
-    item.append(lbl, strong);
-    metaEl.appendChild(item);
+  const info = statusInfo(seat.currentStatus);
+  [["Status", info.label], ["In this status for", formatDuration(seat.statusChangedAtUtc) || "--"], ["Seat ID", seat.seatId]].forEach(([k, v]) => {
+    const cell = document.createElement("div");
+    const a = document.createElement("span"); a.textContent = k;
+    const b = document.createElement("strong"); b.textContent = v;
+    cell.append(a, b); metaEl.appendChild(cell);
   });
-
   listEl.replaceChildren();
-  if (error) {
-    const li = document.createElement("li");
-    li.className = "empty-state";
-    li.textContent = `Could not load occupancy audit trail: ${error}`;
-    listEl.appendChild(li);
-  } else if (!events || events.length === 0) {
-    const li = document.createElement("li");
-    li.className = "empty-state";
-    li.textContent = "No occupancy state transitions recorded yet for this seat.";
+  if (error || !events.length) {
+    const li = document.createElement("li"); li.className = "timeline-empty";
+    li.textContent = error ? `Could not load history (${error}).` : "No history for this seat yet.";
     listEl.appendChild(li);
   } else {
-    events.forEach((evt) => {
+    events.forEach(ev => {
+      const p = formatDateParts(ev.recordedAtUtc);
       const li = document.createElement("li");
-      li.className = "timeline-item";
-
-      const topRow = document.createElement("div");
-      topRow.className = "timeline-row";
-
-      const transitionText = document.createElement("strong");
-      transitionText.textContent = `${formatStatusLabel(evt.previousStatus)} -> ${formatStatusLabel(evt.newStatus)}`;
-
-      const timeEl = document.createElement("span");
-      timeEl.className = "alert-meta num";
-      timeEl.textContent = formatLocalTime(evt.recordedAtUtc);
-      topRow.append(transitionText, timeEl);
-
-      const reasonEl = document.createElement("div");
-      reasonEl.textContent = evt.reason || "State change committed by OccupancyEngine.";
-
-      const detailEl = document.createElement("div");
-      detailEl.className = "alert-meta num";
-      const confPct =
-        evt.confidence !== null && evt.confidence !== undefined
-          ? `${(Number(evt.confidence) * 100).toFixed(1)}%`
-          : "--";
-      detailEl.textContent = `Event #${evt.eventId} · Confidence: ${confPct} · Frame: ${evt.frameNumber ?? "--"}`;
-
-      li.append(topRow, reasonEl, detailEl);
+      const head = document.createElement("strong");
+      head.textContent = `${statusInfo(ev.previousStatus).label} → ${statusInfo(ev.newStatus).label}`;
+      const when = document.createElement("span");
+      when.textContent = `${p.day}, ${p.date} · ${p.time}`;
+      li.append(head, when);
       listEl.appendChild(li);
     });
   }
-
   backdropEl.classList.remove("hidden");
 }

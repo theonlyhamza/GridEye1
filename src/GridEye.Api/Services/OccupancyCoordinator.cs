@@ -62,6 +62,10 @@ public sealed class OccupancyCoordinator
             }
 
             var openAlerts = await unitOfWork.Alerts.GetOpenAlertsAsync(cancellationToken);
+            var startedUtc = DateTimeOffset.UtcNow;
+            foreach (var seat in seats)
+                _engine.TrackCamera(seat.CameraId, startedUtc);
+
             lock (_dsaReadLock)
             {
                 foreach (var alert in openAlerts)
@@ -88,48 +92,71 @@ public sealed class OccupancyCoordinator
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            var rollback = _engine.CreateCheckpoint(observation.CameraId);
             var evaluation = _engine.ProcessObservation(observation);
+            var newAlerts = new List<Alert>();
 
             if (!evaluation.IgnoredAsStale)
             {
-                lock (_dsaReadLock)
+                try
                 {
-                    _slidingWindow.Record(observation.TimestampUtc, evaluation.Counts.Occupied);
+                    await unitOfWork.Cameras.UpdateHeartbeatAsync(
+                        observation.CameraId,
+                        CameraStatus.Online,
+                        observation.TimestampUtc,
+                        cancellationToken);
+
+                    foreach (var evt in evaluation.Transitions)
+                    {
+                        await unitOfWork.Seats.UpdateStatusAsync(evt.SeatId, evt.NewStatus, evt.RecordedAtUtc, cancellationToken);
+                        await unitOfWork.OccupancyEvents.AddAsync(evt, cancellationToken);
+                    }
+
+                    var openAlerts = evaluation.Transitions.Count > 0
+                        ? await unitOfWork.Alerts.GetOpenAlertsAsync(cancellationToken)
+                        : Array.Empty<Alert>();
+
+                    // The owner came back or the item was taken: close that seat's alert.
+                    foreach (var evt in evaluation.Transitions.Where(e => e.NewStatus is SeatStatus.Free or SeatStatus.Occupied))
+                    {
+                        foreach (var open in openAlerts.Where(a => a.SeatId == evt.SeatId))
+                        {
+                            await unitOfWork.Alerts.UpdateVerificationAsync(
+                                open.AlertId, AlertStatus.Resolved, "system", evt.RecordedAtUtc,
+                                $"Seat became {evt.NewStatus}.", cancellationToken);
+                        }
+                    }
+
+                    // Do not raise a second alert while one is still open for the seat.
+                    newAlerts.AddRange(evaluation.RaisedAlerts.Where(a => openAlerts.All(o => o.SeatId != a.SeatId)));
+                    foreach (var alert in newAlerts)
+                        await unitOfWork.Alerts.AddAsync(alert, cancellationToken);
+
+                    await unitOfWork.SaveChangesAsync(cancellationToken);
                 }
+                catch
+                {
+                    rollback();
+                    throw;
+                }
+
                 _latestCameraTelemetry[observation.CameraId] = (
                     observation.People.Count,
                     observation.Objects.Count,
                     observation.FrameNumber);
 
-                await unitOfWork.Cameras.UpdateHeartbeatAsync(
-                    observation.CameraId,
-                    CameraStatus.Online,
-                    observation.TimestampUtc,
-                    cancellationToken);
-
-                foreach (var evt in evaluation.Transitions)
-                {
-                    await unitOfWork.Seats.UpdateStatusAsync(evt.SeatId, evt.NewStatus, evt.RecordedAtUtc, cancellationToken);
-                    await unitOfWork.OccupancyEvents.AddAsync(evt, cancellationToken);
-                }
-
-                foreach (var alert in evaluation.RaisedAlerts)
-                {
-                    await unitOfWork.Alerts.AddAsync(alert, cancellationToken);
-                }
-
-                await unitOfWork.SaveChangesAsync(cancellationToken);
+                var remaining = evaluation.Transitions.Count > 0
+                    ? await unitOfWork.Alerts.GetOpenAlertsAsync(cancellationToken)
+                    : null;
 
                 lock (_dsaReadLock)
                 {
-                    foreach (var alert in evaluation.RaisedAlerts)
-                    {
-                        _triageQueue.TryEnqueue(alert);
-                    }
+                    _slidingWindow.Record(observation.TimestampUtc, evaluation.Counts.Occupied);
+                    if (remaining is not null) ReplaceTriageQueue(remaining);
                 }
             }
 
-            return new FrameIngestOutcome(evaluation, evaluation.RaisedAlerts);
+            return new FrameIngestOutcome(evaluation, newAlerts);
         }
         finally
         {
@@ -150,6 +177,9 @@ public sealed class OccupancyCoordinator
             var camera = await unitOfWork.Cameras.GetByIdAsync(request.CameraId, cancellationToken);
             if (camera is null)
                 return (false, Array.Empty<Seat>());
+
+            if (request.Seats.Any(r => r.RectX + r.RectWidth > camera.FrameWidth || r.RectY + r.RectHeight > camera.FrameHeight))
+                throw new ArgumentException($"Seat rectangles must fit inside the {camera.FrameWidth}x{camera.FrameHeight} frame.");
 
             int studyAreaId = request.StudyAreaId ?? camera.StudyAreaId;
             var updatedSeats = new List<Seat>(request.Seats.Count);
@@ -222,7 +252,8 @@ public sealed class OccupancyCoordinator
     public async Task<AlertActionOutcome> UpdateAlertStatusAsync(
         long alertId,
         AlertStatus targetStatus,
-        AlertActionRequestDto request,
+        string staffUserName,
+        string? notes,
         IUnitOfWork unitOfWork,
         CancellationToken cancellationToken = default)
     {
@@ -242,9 +273,9 @@ public sealed class OccupancyCoordinator
             await unitOfWork.Alerts.UpdateVerificationAsync(
                 alertId,
                 targetStatus,
-                request.StaffId.Trim(),
+                staffUserName,
                 nowUtc,
-                request.Notes?.Trim(),
+                notes?.Trim(),
                 cancellationToken);
 
             await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -272,27 +303,50 @@ public sealed class OccupancyCoordinator
     public async Task RunPeriodicMaintenanceAsync(
         DateTimeOffset utcNow,
         IUnitOfWork unitOfWork,
+        bool recordSnapshots = true,
         CancellationToken cancellationToken = default)
     {
         await EnsureInitializedAsync(unitOfWork, cancellationToken);
-
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            var timeoutEval = _engine.EvaluateCameraTimeouts(utcNow);
-
-            foreach (var evt in timeoutEval.Transitions)
+            var rollback = _engine.CreateCheckpoint();
+            try
             {
-                await unitOfWork.Seats.UpdateStatusAsync(evt.SeatId, evt.NewStatus, evt.RecordedAtUtc, cancellationToken);
-                await unitOfWork.OccupancyEvents.AddAsync(evt, cancellationToken);
-                await unitOfWork.Cameras.UpdateHeartbeatAsync(evt.CameraId, CameraStatus.Offline, evt.RecordedAtUtc, cancellationToken);
+                var timeoutEval = _engine.EvaluateCameraTimeouts(utcNow);
+                foreach (var evt in timeoutEval.Transitions)
+                {
+                    await unitOfWork.Seats.UpdateStatusAsync(evt.SeatId, evt.NewStatus, evt.RecordedAtUtc, cancellationToken);
+                    await unitOfWork.OccupancyEvents.AddAsync(evt, cancellationToken);
+                }
+
+                // Mark silent cameras offline even when none of their seats changed.
+                foreach (var listed in await unitOfWork.Cameras.GetAllAsync(cancellationToken))
+                {
+                    if (listed.Status == CameraStatus.Online &&
+                        (listed.LastHeartbeatUtc is null || utcNow - listed.LastHeartbeatUtc > _engine.CameraLostTimeout))
+                    {
+                        await unitOfWork.Cameras.UpdateHeartbeatAsync(
+                            listed.CameraId, CameraStatus.Offline, listed.LastHeartbeatUtc ?? utcNow, cancellationToken);
+                    }
+                }
+
+                await unitOfWork.SaveChangesAsync(cancellationToken);
             }
+            catch
+            {
+                rollback();
+                throw;
+            }
+
+            if (!recordSnapshots) return;
 
             var cameras = await unitOfWork.Cameras.GetAllAsync(cancellationToken);
             foreach (var camera in cameras)
             {
                 var seats = _seatManager.GetSeatsByCamera(camera.CameraId);
-                if (seats.Count == 0) continue;
+                // Offline cameras would only add misleading zero-occupancy samples.
+                if (seats.Count == 0 || camera.Status != CameraStatus.Online) continue;
 
                 int occupied = seats.Count(s => s.CurrentStatus == SeatStatus.Occupied);
                 int free = seats.Count(s => s.CurrentStatus == SeatStatus.Free);
@@ -323,6 +377,13 @@ public sealed class OccupancyCoordinator
         {
             _gate.Release();
         }
+    }
+
+    private void ReplaceTriageQueue(IReadOnlyList<Alert> openAlerts)
+    {
+        _triageQueue.Clear();
+        foreach (var alert in openAlerts)
+            _triageQueue.TryEnqueue(alert);
     }
 
     public SeatCounts GetLiveCounts() => _seatManager.GetCounts();

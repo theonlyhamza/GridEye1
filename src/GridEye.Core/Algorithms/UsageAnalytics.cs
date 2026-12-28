@@ -51,7 +51,8 @@ public static class UsageAnalytics
     /// <summary>
     /// Aggregates raw <see cref="OccupancySnapshot"/> records into per-hour buckets (0..23 UTC).
     /// </summary>
-    public static IReadOnlyList<HourlyUsageMetric> AggregateSnapshotsByHour(IEnumerable<OccupancySnapshot> snapshots)
+    public static IReadOnlyList<HourlyUsageMetric> AggregateSnapshotsByHour(
+        IEnumerable<OccupancySnapshot> snapshots, TimeZoneInfo? timeZone = null)
     {
         ArgumentNullException.ThrowIfNull(snapshots);
 
@@ -61,7 +62,7 @@ public static class UsageAnalytics
         {
             if (snapshot is null) continue;
 
-            int hour = snapshot.RecordedAtUtc.UtcDateTime.Hour;
+            int hour = TimeZoneInfo.ConvertTime(snapshot.RecordedAtUtc, timeZone ?? TimeZoneInfo.Utc).Hour;
             double utilization = snapshot.TotalSeats > 0
                 ? (double)snapshot.OccupiedCount / snapshot.TotalSeats * 100.0
                 : 0.0;
