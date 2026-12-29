@@ -11,6 +11,30 @@ from app.schemas import ObjectDetectionModel, PersonDetectionModel
 from app.seat_association import SeatRegion
 
 
+class BackpackDisplay:
+    """Bridge short detection gaps on one camera's preview only."""
+
+    def __init__(self, hold_seconds: float = 0.5) -> None:
+        self.hold_seconds = hold_seconds
+        self._recent: list[tuple[float, ObjectDetectionModel]] = []
+
+    @staticmethod
+    def _replaced(old: ObjectDetectionModel, current: ObjectDetectionModel) -> bool:
+        if old.seatId and old.seatId == current.seatId:
+            return True
+        a, b = old.boundingBox, current.boundingBox
+        return (a.x < b.x + b.width and b.x < a.x + a.width
+                and a.y < b.y + b.height and b.y < a.y + a.height)
+
+    def update(self, objects: Sequence[ObjectDetectionModel], now: float) -> list[ObjectDetectionModel]:
+        # Only fresh detections restart the timer. Never send held boxes to the API.
+        held = [(seen, bag) for seen, bag in self._recent
+                if now - seen < self.hold_seconds
+                and not any(self._replaced(bag, current) for current in objects)]
+        self._recent = held + [(now, obj) for obj in objects if obj.className == "backpack"]
+        return [*objects, *(bag for _, bag in held)]
+
+
 def draw_overlay(
     frame: np.ndarray,
     seats: Sequence[SeatRegion],

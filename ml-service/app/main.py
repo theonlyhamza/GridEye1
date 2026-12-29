@@ -15,7 +15,7 @@ from app.camera import CameraStream
 from app.config import GridEyeConfig, load_config
 from app.detector import YoloDetector
 from app.object_detector import BagObjectDetector
-from app.overlay import draw_overlay
+from app.overlay import BackpackDisplay, draw_overlay
 from app.recorder import MetricsRecorder
 from app.schemas import build_frame_payload
 from app.seat_association import SeatRegion, associate_detections, load_seats_from_json
@@ -112,6 +112,7 @@ def camera_worker(
             print(f"[{camera_id}] Connecting to camera...")
             with CameraStream(source=camera_source) as camera:
                 print(f"[{camera_id}] Camera connected.")
+                backpack_display = BackpackDisplay()
                 while not stop_event.is_set():
 
                     loop_start = time.perf_counter()
@@ -142,7 +143,7 @@ def camera_worker(
                     )
 
                     raw_bags = bag_detector.extract(
-                        inference.result,
+                        inference.detections,
                         frame_width,
                         frame_height,
                     )
@@ -194,7 +195,7 @@ def camera_worker(
                             frame=frame,
                             seats=seats,
                             people=people,
-                            objects=objects,
+                            objects=backpack_display.update(objects, now),
                             frame_number=frame_number,
                             processing_fps=recorder.current_fps,
                             inference_ms=inference.inference_ms,

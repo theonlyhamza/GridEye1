@@ -56,7 +56,7 @@ def run_benchmark(
             h, w = frame.shape[:2]
             inf = detector.track_frame(frame, min_conf=min_conf)
             people = tracker.extract(inf.result, w, h)
-            bags = bag_detector.extract(inf.result, w, h)
+            bags = bag_detector.extract(inf.detections, w, h)
 
             recorder.record_frame(
                 frame_number=frame_idx,

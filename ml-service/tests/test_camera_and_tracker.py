@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import List
+from unittest.mock import Mock
 
 import numpy as np
 
 from app.camera import CameraStream
+from app.detector import YoloDetector
 from app.object_detector import BagObjectDetector
+from app.overlay import BackpackDisplay
+from app.schemas import BoundingBoxModel, ObjectDetectionModel
 from app.tracker import PersonTracker
 
 
@@ -130,3 +135,48 @@ def test_bag_object_detector_applies_per_class_thresholds() -> None:
 
     bags = detector.extract(res, frame_width=640, frame_height=480)
     assert [b.className for b in bags] == ["backpack", "suitcase"]
+
+
+def test_backpack_visible_before_tracker_confirmation_in_one_pass(monkeypatch) -> None:
+    model = Mock()
+    monkeypatch.setattr("app.detector.YOLO", lambda _: model)
+    detector = YoloDetector(device="cpu")
+    event, capture = model.add_callback.call_args.args
+    assert event == "on_predict_postprocess_end"
+    raw = _FakeResult(_FakeBoxes([[10, 10, 40, 50]], [0.6], [24], None))
+    tracked = _FakeResult(_FakeBoxes([[90, 50, 180, 230]], [0.9], [0], [7]))
+
+    def track(frame, **kwargs):
+        predictor = SimpleNamespace(results=[raw])
+        capture(predictor)
+        predictor.results[0] = tracked
+        return predictor.results
+
+    model.track.side_effect = track
+    output = detector.track_frame(np.zeros((480, 640, 3), dtype=np.uint8))
+    model.track.assert_called_once()
+    assert BagObjectDetector().extract(output.detections, 640, 480)[0].className == "backpack"
+    assert PersonTracker().extract(output.result, 640, 480)[0].trackId == 7
+
+
+def test_backpack_preview_holds_brief_misses_without_extending_expiry_or_changing_payload() -> None:
+    display = BackpackDisplay()
+    bag = ObjectDetectionModel(className="backpack", confidence=0.6,
+                               boundingBox=BoundingBoxModel(x=10, y=10, width=40, height=50))
+    assert display.update([bag], 1.0) == [bag]
+    actual = []
+    assert display.update(actual, 1.2) == [bag]
+    assert actual == []
+    assert BackpackDisplay().update([], 1.2) == []
+    assert display.update([], 1.5) == []
+
+
+def test_backpack_preview_replaces_overlapping_box_and_keeps_other_bag() -> None:
+    display = BackpackDisplay()
+    bag = ObjectDetectionModel(className="backpack", confidence=0.6,
+                               boundingBox=BoundingBoxModel(x=10, y=10, width=40, height=50))
+    other = bag.model_copy(update={"boundingBox": BoundingBoxModel(x=100, y=10, width=40, height=50)})
+    display.update([bag, other], 1.0)
+    fresh = bag.model_copy(update={"confidence": 0.8})
+    assert display.update([fresh], 1.2) == [fresh, other]
+    assert display.update([], 1.5) == [fresh]
