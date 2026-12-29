@@ -18,6 +18,7 @@ BAG_CLASS_IDS = (24, 26, 28)  # COCO: backpack=24, handbag=26, suitcase=28
 class InferenceOutput:
     result: Any
     inference_ms: float
+    detections: Any
 
 
 class YoloDetector:
@@ -33,6 +34,13 @@ class YoloDetector:
         self.imgsz = imgsz
         self.device = (0 if torch.cuda.is_available() else "cpu") if device is None else device
         self.model = YOLO(model_path)
+        # Register before model.track() adds ByteTrack's callback. New or intermittent
+        # bags can be present in YOLO's detections but absent from confirmed tracks.
+        self._detections = None
+        self.model.add_callback("on_predict_postprocess_end", self._capture_detections)
+
+    def _capture_detections(self, predictor: Any) -> None:
+        self._detections = predictor.results[0]
 
     def track_frame(
         self,
@@ -43,6 +51,7 @@ class YoloDetector:
     ) -> InferenceOutput:
         """Run YOLO tracking + detection in one pass so people and bags share inference cost."""
         start = time.perf_counter()
+        self._detections = None
         results = self.model.track(
             frame,
             persist=True,
@@ -54,7 +63,8 @@ class YoloDetector:
             verbose=False,
         )
         elapsed_ms = (time.perf_counter() - start) * 1000.0
-        return InferenceOutput(result=results[0], inference_ms=elapsed_ms)
+        detections = self._detections if self._detections is not None else results[0]
+        return InferenceOutput(result=results[0], inference_ms=elapsed_ms, detections=detections)
 
 
 def clamp_xyxy_to_box(

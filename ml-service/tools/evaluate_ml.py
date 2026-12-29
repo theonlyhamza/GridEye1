@@ -275,7 +275,7 @@ def run_model_on_images(
         inference_times.append(inf.inference_ms)
 
         raw_people = tracker.extract(inf.result, w, h)
-        raw_bags = bag_detector.extract(inf.result, w, h)
+        raw_bags = bag_detector.extract(inf.detections, w, h)
         people, bags = associate_detections(
             raw_people,
             raw_bags,
