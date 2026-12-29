@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections import deque
 from typing import Any, Callable, Deque, Generic, Optional, TypeVar
@@ -98,15 +99,18 @@ class AsyncFrameSender:
 
     def _worker_loop(self) -> None:
         while not self._stop_event.is_set() or len(self.queue) > 0:
-            payload = self.queue.get(timeout=0.25)
-            if payload is None:
-                continue
+            try:
+                payload = self.queue.get(timeout=0.25)
+                if payload is None:
+                    continue
 
-            result = self.client.send_frame(payload)
-            if self._on_result is not None:
-                self._on_result(payload, result)
-            else:
-                self._default_log(payload, result)
+                result = self.client.send_frame(payload)
+                if self._on_result is not None:
+                    self._on_result(payload, result)
+                else:
+                    self._default_log(payload, result)
+            except Exception:
+                logging.exception("Unexpected frame sender error; continuing with the next frame")
 
     @staticmethod
     def _default_log(payload: FramePayload, result: SendResult) -> None:

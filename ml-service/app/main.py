@@ -72,12 +72,7 @@ def camera_worker(
     display_queue,
 ):
 
-    print(f"[{camera_id}] Loading YOLO detector...")
-
-    detector = YoloDetector(
-        model_path=config.model_path,
-        imgsz=config.imgsz,
-    )
+    detector = None
 
     tracker = PersonTracker(
         confidence_threshold=config.person_confidence,
@@ -109,8 +104,12 @@ def camera_worker(
 
     # Keep reconnecting until the service is stopped; a phone dropping off Wi-Fi is not fatal.
     while not stop_event.is_set():
-        print(f"[{camera_id}] Connecting to camera...")
         try:
+            if detector is None:
+                print(f"[{camera_id}] Loading YOLO detector...")
+                detector = YoloDetector(model_path=config.model_path, imgsz=config.imgsz)
+
+            print(f"[{camera_id}] Connecting to camera...")
             with CameraStream(source=camera_source) as camera:
                 print(f"[{camera_id}] Camera connected.")
                 while not stop_event.is_set():

@@ -1,0 +1,53 @@
+{
+  "cameraId": "CAM01",
+  "seats": [
+    {
+      "seatId": "A1",
+      "label": "Desk A1",
+      "rectX": 89,
+      "rectY": 239,
+      "rectWidth": 102,
+      "rectHeight": 206
+    },
+    {
+      "seatId": "A2",
+      "label": "Desk A2",
+      "rectX": 248,
+      "rectY": 246,
+      "rectWidth": 105,
+      "rectHeight": 207
+    },
+    {
+      "seatId": "A3",
+      "label": "Desk A3",
+      "rectX": 377,
+      "rectY": 231,
+      "rectWidth": 108,
+      "rectHeight": 180
+    },
+    {
+      "seatId": "A4",
+      "label": "Desk A4",
+      "rectX": 155,
+      "rectY": 120,
+      "rectWidth": 68,
+      "rectHeight": 115
+    },
+    {
+      "seatId": "A5",
+      "label": "Desk A5",
+      "rectX": 244,
+      "rectY": 122,
+      "rectWidth": 62,
+      "rectHeight": 97
+    },
+    {
+      "seatId": "A6",
+      "label": "Desk A6",
+      "rectX": 330,
+      "rectY": 124,
+      "rectWidth": 63,
+      "rectHeight": 89
+    }
+  ]
+}

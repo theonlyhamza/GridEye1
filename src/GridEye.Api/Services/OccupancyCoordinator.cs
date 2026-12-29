@@ -151,7 +151,8 @@ public sealed class OccupancyCoordinator
 
                 lock (_dsaReadLock)
                 {
-                    _slidingWindow.Record(observation.TimestampUtc, evaluation.Counts.Occupied);
+                    // Camera clocks can disagree. Sample the global window on the same clock as pruning.
+                    _slidingWindow.Record(DateTimeOffset.UtcNow, evaluation.Counts.Occupied);
                     if (remaining is not null) ReplaceTriageQueue(remaining);
                 }
             }
@@ -171,6 +172,7 @@ public sealed class OccupancyCoordinator
     {
         await EnsureInitializedAsync(unitOfWork, cancellationToken);
 
+        var rollback = new Stack<Action>();
         await _gate.WaitAsync(cancellationToken);
         try
         {
@@ -216,13 +218,22 @@ public sealed class OccupancyCoordinator
                         IsActive = true
                     };
                     await unitOfWork.Seats.AddAsync(newSeat, cancellationToken);
-                    _seatManager.AddSeat(newSeat);
                     updatedSeats.Add(newSeat);
                 }
                 else
                 {
+                    if (!string.Equals(existing.CameraId, camera.CameraId, StringComparison.OrdinalIgnoreCase))
+                        throw new ArgumentException($"Seat '{item.SeatId}' belongs to another camera.");
+
+                    // A repository may return the same instance held by SeatManager.
+                    var before = (existing.StudyAreaId, existing.Label, existing.RectX, existing.RectY,
+                        existing.RectWidth, existing.RectHeight, existing.NormX, existing.NormY,
+                        existing.NormWidth, existing.NormHeight, existing.LastUpdatedUtc);
+                    rollback.Push(() => (existing.StudyAreaId, existing.Label, existing.RectX, existing.RectY,
+                        existing.RectWidth, existing.RectHeight, existing.NormX, existing.NormY,
+                        existing.NormWidth, existing.NormHeight, existing.LastUpdatedUtc) = before);
+
                     existing.StudyAreaId = studyAreaId;
-                    existing.CameraId = camera.CameraId;
                     existing.Label = string.IsNullOrWhiteSpace(item.Label) ? existing.Label : item.Label.Trim();
                     existing.RectX = item.RectX;
                     existing.RectY = item.RectY;
@@ -234,14 +245,23 @@ public sealed class OccupancyCoordinator
                     existing.NormHeight = normH;
                     existing.LastUpdatedUtc = now;
 
-                    _seatManager.RemoveSeat(existing.SeatId);
-                    _seatManager.AddSeat(existing);
                     updatedSeats.Add(existing);
                 }
             }
 
             await unitOfWork.SaveChangesAsync(cancellationToken);
+            rollback.Clear();
+            foreach (var seat in updatedSeats)
+            {
+                _seatManager.RemoveSeat(seat.SeatId);
+                _seatManager.AddSeat(seat);
+            }
             return (true, updatedSeats);
+        }
+        catch
+        {
+            while (rollback.TryPop(out var restore)) restore();
+            throw;
         }
         finally
         {

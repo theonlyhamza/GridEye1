@@ -153,6 +153,20 @@ def test_backend_client_retries_request_exception_up_to_max() -> None:
     assert sleep_delays == [0.1, 0.2]
 
 
+def test_sender_continues_after_unexpected_exception(caplog) -> None:
+    session = FakeSession([RuntimeError("unexpected failure"), FakeResponse(200, {})])
+    client = BackendClient(base_url="http://localhost:5110", api_key="k", session=session)
+    sent = []
+    sender = AsyncFrameSender(client, on_result=lambda p, r: sent.append(p.frameNumber))
+    sender.start()
+    for number in (1, 2):
+        sender.submit(build_frame_payload("CAM01", number, 640, 480))
+    sender.stop(timeout=2.0)
+
+    assert sent == [2]
+    assert "unexpected failure" in caplog.text
+
+
 def test_async_frame_sender_drains_and_stops_cleanly() -> None:
     session = FakeSession([FakeResponse(200, json_body={"transitionsCommitted": 0})])
     client = BackendClient(base_url="http://localhost:5110", api_key="k", session=session)  # type: ignore[arg-type]
